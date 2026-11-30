@@ -197,6 +197,7 @@ model Tenant {
   jobRuns               JobRun[]
   paymentAccounts       PaymentAccount[]
   paymentPromises       PaymentPromise[]
+  equipmentCharges      EquipmentCharge[]
   proformas             Proforma[]
   expenses              Expense[]
   expenseCategories     ExpenseCategory[]
@@ -233,6 +234,7 @@ model User {
   payments              Payment[]
   auditLogs             AuditLog[]
   paymentPromises       PaymentPromise[]
+  equipmentCharges      EquipmentCharge[]
   expenses              Expense[]
   reviewedPayments      Payment[]              @relation("PaymentReviewer")
   installationsAssigned Installation[]         @relation("InstallationTechnician")
@@ -285,6 +287,7 @@ model Customer {
   onus                   ONU[]
   networkActions         NetworkAction[]
   paymentPromises        PaymentPromise[]
+  equipmentCharges       EquipmentCharge[]
   proformas              Proforma[]
   installations          Installation[]
   devices                CustomerDevice[]
@@ -410,13 +413,14 @@ model Invoice {
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
 
-  tenant          Tenant           @relation(fields: [tenantId], references: [id])
-  customer        Customer         @relation(fields: [customerId], references: [id])
-  service         Service?         @relation(fields: [serviceId], references: [id], onDelete: SetNull)
-  zone            Zone?            @relation(fields: [zoneId], references: [id], onDelete: SetNull)
-  payments        Payment[]
-  paymentPromises PaymentPromise[]
-  proforma        Proforma?
+  tenant           Tenant            @relation(fields: [tenantId], references: [id])
+  customer         Customer          @relation(fields: [customerId], references: [id])
+  service          Service?          @relation(fields: [serviceId], references: [id], onDelete: SetNull)
+  zone             Zone?             @relation(fields: [zoneId], references: [id], onDelete: SetNull)
+  payments         Payment[]
+  paymentPromises  PaymentPromise[]
+  equipmentCharges EquipmentCharge[]
+  proforma         Proforma?
 
   @@unique([tenantId, number])
   // Evita facturar dos veces el mismo servicio en el mismo periodo.
@@ -950,6 +954,43 @@ model PaymentPromise {
   @@index([tenantId, status])
   @@index([customerId, status])
   @@map("payment_promises")
+}
+
+enum EquipmentChargeStatus {
+  PENDING
+  INVOICED
+  CANCELLED
+}
+
+/// Pendiente por cambio de equipo: recordatorio de un monto que hay que sumar a una factura del cliente.
+model EquipmentCharge {
+  id          String                @id @default(cuid())
+  tenantId    String
+  customerId  String
+  equipment   String
+  /// Cuánto cuesta el equipo (referencia).
+  cost        Decimal?              @db.Decimal(10, 2)
+  /// Lo que se le cobra al cliente.
+  amount      Decimal               @db.Decimal(10, 2)
+  /// Día del cambio (fecha de calendario).
+  changedAt   DateTime
+  notes       String?
+  status      EquipmentChargeStatus @default(PENDING)
+  /// Factura a la que se sumó.
+  invoiceId   String?
+  createdById String?
+  createdAt   DateTime              @default(now())
+  resolvedAt  DateTime?
+
+  tenant    Tenant   @relation(fields: [tenantId], references: [id])
+  customer  Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  invoice   Invoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  createdBy User?    @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([tenantId, status])
+  @@index([customerId, status])
+  @@index([invoiceId])
+  @@map("equipment_charges")
 }
 
 enum ProformaStatus {

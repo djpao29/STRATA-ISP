@@ -24,6 +24,7 @@ import {
   CustomerListIcon,
   CustomersIcon,
   DashboardIcon,
+  DeviceSwapIcon,
   DocumentEditIcon,
   GaugeIcon,
   HeartPulseIcon,
@@ -103,6 +104,7 @@ const menu: Item[] = [
     icon: WalletIcon,
     children: [
       { title: 'Pagos Pendientes', href: '/dashboard/finance/pending', icon: CoinClockIcon, module: 'finance' },
+      { title: 'Pendiente por equipo', href: '/dashboard/finance/equipment', icon: DeviceSwapIcon, module: 'finance' },
       { title: 'Facturas', href: '/dashboard/billing', icon: InvoiceIcon, module: 'billing' },
       { title: 'Transacciones', href: '/dashboard/payments', icon: TransferIcon, module: 'payments' },
       { title: 'Estadísticas', href: '/dashboard/reports', icon: ChartBarsIcon, module: 'reports' },

@@ -539,6 +539,17 @@
         "whatsapp"
       ],
       "component": "ChatIcon"
+    },
+    {
+      "name": "device-swap",
+      "label": "Cambio de equipo",
+      "group": "billing",
+      "tags": [
+        "equipo",
+        "cambio",
+        "router"
+      ],
+      "component": "DeviceSwapIcon"
     }
   ]
 }

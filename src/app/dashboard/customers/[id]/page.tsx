@@ -28,6 +28,7 @@ import { addService, changeZone, deleteCustomer, deleteService, setCustomerStatu
 import { manageAction } from '../../zones/actions'
 import { CustomerForm } from '../customer-form'
 import { ServiceForm } from './service-form'
+import { EquipmentReminder } from '../../finance/equipment/reminder'
 import { ZoneSelectForm } from './zone-select-form'
 import { localNow as localNowIn } from '@/lib/dates'
 import { cycleInfo, lastCycleStart, nextCycleStart } from '@/lib/zones/cycle'
@@ -97,6 +98,8 @@ export default async function CustomerDetailPage({
           Cliente creado. {searchParams.alta.slice(0, 500)}
         </p>
       )}
+
+      <EquipmentReminder tenantId={user.tenantId} customerId={customer.id} currency={currency} canAdd={can(user.role, 'finance')} />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
         <aside className="space-y-4">

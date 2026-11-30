@@ -15,6 +15,9 @@ import { accountOptions } from '@/lib/payments'
 import { reviewPayment } from '../../payments/actions'
 import { cancelInvoice, registerPayment } from '../actions'
 import { PaymentForm } from '../forms'
+import { can } from '@/lib/permissions'
+import { EquipmentReminder } from '../../finance/equipment/reminder'
+import { removeEquipmentCharge } from '../../finance/equipment/actions'
 
 export default async function InvoiceDetailPage({ params }: { params: { id: string } }) {
   const user = await requireUser('billing')
@@ -24,6 +27,7 @@ export default async function InvoiceDetailPage({ params }: { params: { id: stri
       customer: true,
       tenant: true,
       service: { include: { plan: { select: { name: true } } } },
+      equipmentCharges: { where: { status: 'INVOICED' }, orderBy: { changedAt: 'asc' } },
       payments: { orderBy: { paidDate: 'desc' }, include: { createdBy: { select: { name: true } } } },
     },
   })
@@ -33,6 +37,9 @@ export default async function InvoiceDetailPage({ params }: { params: { id: stri
   const accounts = await accountOptions(user.tenantId)
   const paid = invoice.payments.filter((p) => p.status === 'APPROVED').reduce((sum, p) => sum + toNumber(p.amount), 0)
   const remaining = Math.max(0, Math.round((toNumber(invoice.amount) - paid) * 100) / 100)
+  // El total incluye los cargos por cambio de equipo; se muestran en su propia línea.
+  const base = toNumber(invoice.amount) - invoice.equipmentCharges.reduce((sum, c) => sum + toNumber(c.amount), 0)
+  const canFinance = can(user.role, 'finance')
   const open = invoice.status === 'PENDING' || invoice.status === 'OVERDUE'
 
   return (
@@ -51,6 +58,8 @@ export default async function InvoiceDetailPage({ params }: { params: { id: stri
           </ActionButton>
         )}
       </PageHeader>
+
+      {open && <EquipmentReminder tenantId={user.tenantId} customerId={invoice.customerId} currency={currency} invoiceId={invoice.id} canAdd={canFinance} />}
 
       <Card className="print:border-0 print:shadow-none">
         <CardContent className="space-y-6 pt-6">
@@ -90,8 +99,30 @@ export default async function InvoiceDetailPage({ params }: { params: { id: stri
             <tbody>
               <tr className="border-b">
                 <td className="py-2">{invoice.description}</td>
-                <td className="py-2 text-right">{formatCurrency(invoice.amount, currency)}</td>
+                <td className="py-2 text-right">{formatCurrency(base, currency)}</td>
               </tr>
+              {invoice.equipmentCharges.map((c) => (
+                <tr key={c.id} className="border-b">
+                  <td className="py-2">
+                    Cambio de equipo: {c.equipment} ({formatDate(c.changedAt)})
+                    {open && canFinance && (
+                      <span className="ml-2 print:hidden">
+                        <ActionButton
+                          action={removeEquipmentCharge}
+                          fields={{ id: c.id }}
+                          variant="ghost"
+                          size="sm"
+                          className="text-red-600"
+                          confirm="¿Quitar este cargo de la factura? Volverá a quedar pendiente."
+                        >
+                          Quitar
+                        </ActionButton>
+                      </span>
+                    )}
+                  </td>
+                  <td className="py-2 text-right">{formatCurrency(c.amount, currency)}</td>
+                </tr>
+              ))}
             </tbody>
             <tfoot>
               <tr>

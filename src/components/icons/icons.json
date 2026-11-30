@@ -2214,6 +2214,65 @@
           "r": 1.1
         }
       ]
+    },
+    {
+      "name": "device-swap",
+      "label": "Cambio de equipo",
+      "group": "billing",
+      "tags": [
+        "equipo",
+        "cambio",
+        "router"
+      ],
+      "shapes": [
+        {
+          "tone": "fill",
+          "paint": "fill",
+          "type": "rect",
+          "x": 3,
+          "y": 13,
+          "width": 18,
+          "height": 7,
+          "rx": 2
+        },
+        {
+          "tone": "line",
+          "type": "rect",
+          "x": 3,
+          "y": 13,
+          "width": 18,
+          "height": 7,
+          "rx": 2
+        },
+        {
+          "tone": "line",
+          "paint": "fill",
+          "type": "circle",
+          "cx": 7,
+          "cy": 16.5,
+          "r": 1.2
+        },
+        {
+          "tone": "line",
+          "type": "path",
+          "d": "M11 16.5h6"
+        },
+        {
+          "tone": "line",
+          "type": "path",
+          "d": "M5 6h14"
+        },
+        {
+          "tone": "line",
+          "type": "path",
+          "d": "M16 3l3 3-3 3"
+        },
+        {
+          "tone": "line",
+          "type": "path",
+          "d": "M8 3 5 6l3 3"
+        }
+      ]
     }
   ]
 }

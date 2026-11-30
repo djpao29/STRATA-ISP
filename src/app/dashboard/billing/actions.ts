@@ -7,7 +7,8 @@ import { prisma } from '@/lib/prisma'
 import { requireActionUser } from '@/lib/session'
 import { audit } from '@/lib/audit'
 import { formToObject, money, toActionError, type ActionState } from '@/lib/actions'
-import { nextInvoiceNumber, paidAmount } from '@/lib/billing'
+import { nextInvoiceNumber } from '@/lib/billing'
+import { cancelInvoiceAndRelease } from '@/lib/equipment-charges'
 import { createInvoicePayment, paymentInputSchema } from '@/lib/payments'
 import { runZoneBilling } from '@/lib/zones/billing'
 
@@ -67,15 +68,12 @@ export async function cancelInvoice(_: ActionState, formData: FormData): Promise
   try {
     const user = await requireActionUser('billing')
     const id = z.string().parse(formData.get('id'))
-    const invoice = await prisma.invoice.findFirst({ where: { id, tenantId: user.tenantId } })
-    if (!invoice) throw new Error('La factura no existe.')
-    if (invoice.status === 'CANCELLED') throw new Error('La factura ya está anulada.')
-    if ((await paidAmount(id)) > 0) throw new Error('La factura tiene pagos aprobados. Rechaza o revisa los pagos antes de anularla.')
-    await prisma.invoice.update({ where: { id }, data: { status: 'CANCELLED' } })
+    const released = await cancelInvoiceAndRelease(user.tenantId, id)
     await audit({ tenantId: user.tenantId, userId: user.id, action: 'invoice.cancel', entity: 'Invoice', entityId: id })
     revalidatePath(`/dashboard/billing/${id}`)
     revalidatePath('/dashboard/billing')
-    return { ok: true, message: 'Factura anulada' }
+    revalidatePath('/dashboard/finance/equipment')
+    return { ok: true, message: released ? `Factura anulada · ${released} cargo(s) por cambio de equipo vuelven a quedar pendientes` : 'Factura anulada' }
   } catch (error) {
     return toActionError(error)
   }

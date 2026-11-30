@@ -47,13 +47,13 @@ export default async function BillingPage({ searchParams }: Props) {
 
   const monthStart = monthStartIn(user.tenant.timezone)
 
-  const [invoices, total, pending, overdue, collected] = await Promise.all([
+  const [invoices, total, pending, overdue, collected, equipment] = await Promise.all([
     prisma.invoice.findMany({
       where,
       orderBy: [{ issueDate: 'desc' }, { number: 'desc' }],
       skip: (page - 1) * PAGE_SIZE,
       take: PAGE_SIZE,
-      include: { customer: { select: { firstName: true, lastName: true } } },
+      include: { customer: { select: { firstName: true, lastName: true, _count: { select: { equipmentCharges: { where: { status: 'PENDING' } } } } } } },
     }),
     prisma.invoice.count({ where }),
     prisma.invoice.aggregate({ where: { tenantId: user.tenantId, status: 'PENDING' }, _sum: { amount: true }, _count: true }),
@@ -62,6 +62,7 @@ export default async function BillingPage({ searchParams }: Props) {
       where: { tenantId: user.tenantId, status: 'APPROVED', paidDate: { gte: monthStart } },
       _sum: { amount: true },
     }),
+    prisma.equipmentCharge.aggregate({ where: { tenantId: user.tenantId, status: 'PENDING' }, _sum: { amount: true }, _count: true }),
   ])
 
 
@@ -75,6 +76,16 @@ export default async function BillingPage({ searchParams }: Props) {
           </Link>
         </Button>
       </PageHeader>
+
+      {equipment._count > 0 && (
+        <Link href="/dashboard/finance/equipment?status=PENDING" className="flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span>
+            Recuerda: hay {equipment._count} pendiente(s) por cambio de equipo sin agregar a una factura ·{' '}
+            <strong>{formatCurrency(equipment._sum.amount, currency)}</strong>
+          </span>
+        </Link>
+      )}
 
       <StatGrid>
         <StatCard title="Por cobrar" value={formatCurrency(pending._sum.amount, currency)} hint={`${pending._count} facturas pendientes`} icon={Clock} />
@@ -114,6 +125,9 @@ export default async function BillingPage({ searchParams }: Props) {
               <Link href={`/dashboard/customers/${i.customerId}`} className="hover:underline">
                 {i.customer.firstName} {i.customer.lastName}
               </Link>
+              {(i.status === 'PENDING' || i.status === 'OVERDUE') && i.customer._count.equipmentCharges > 0 && (
+                <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800">Equipo pendiente</span>
+              )}
             </td>
             <td className="max-w-xs truncate">{i.description}</td>
             <td>{formatDate(i.issueDate)}</td>

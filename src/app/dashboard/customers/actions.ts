@@ -232,6 +232,9 @@ export async function deleteCustomer(_: ActionState, formData: FormData): Promis
     if (invoices + payments > 0) {
       throw new Error('El cliente tiene facturas o pagos. Cámbialo a "Cancelado" en lugar de eliminarlo.')
     }
+    if (await prisma.equipmentCharge.count({ where: { customerId: id, status: 'PENDING' } })) {
+      throw new Error('El cliente tiene pendientes por cambio de equipo. Cóbralos o cancélalos en Finanzas antes de eliminarlo.')
+    }
     await prisma.$transaction([
       prisma.ticket.deleteMany({ where: { customerId: id } }),
       prisma.customer.delete({ where: { id } }),
