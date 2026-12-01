@@ -10,6 +10,7 @@ import { usePolling } from '@/components/monitoring/use-polling'
 import { cn } from '@/lib/utils'
 import { addOptOut, markRead, removeOptOut, reply } from './qr-actions'
 import { MESSAGE_STATUS } from './labels'
+import { useLive } from './live'
 
 type Msg = { id: string; out: boolean; kind: string; status: string; body: string; error: string | null; by: string | null; at: string }
 type Data = {
@@ -31,6 +32,7 @@ function StatusIcon({ m }: { m: Msg }) {
 }
 
 export function Conversations({ initial, templates }: { initial?: string; templates: Array<{ id: string; name: string; body: string }> }) {
+  const { live } = useLive()
   const [q, setQ] = useState('')
   const [query, setQuery] = useState('')
   const [id, setId] = useState(initial ?? '')
@@ -134,6 +136,11 @@ export function Conversations({ initial, templates }: { initial?: string; templa
                       {m.at}
                       {m.out && <StatusIcon m={m} />}
                     </p>
+                    {m.status === 'QUEUED' && (
+                      <p className="mt-1 text-xs text-amber-700">
+                        Sin enviar, en cola{m.kind === 'REPLY' ? (live?.status === 'CONNECTED' && !live.paused && !live.emergency ? '' : `: ${live?.block ?? ''}`) : live?.block ? `: ${live.block}` : ''}
+                      </p>
+                    )}
                     {m.error && <p className="mt-1 text-xs text-red-700">{m.error}</p>}
                   </div>
                 </div>

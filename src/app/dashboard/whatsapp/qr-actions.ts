@@ -11,7 +11,7 @@ import { resolveAudience, type Audience } from '@/lib/notifications'
 import { whatsAppEnabled } from '@/lib/wa/engine'
 import { candidates, enqueueAudience, KINDS, maintenanceVars, ONLY_AUTO, VARIABLES } from '@/lib/wa/automations'
 import { customerAddress, customerByAddress, optOut } from '@/lib/wa/contacts'
-import { enqueue } from '@/lib/wa/queue'
+import { enqueue, queueBlock } from '@/lib/wa/queue'
 import { render, validAddress } from '@/lib/wa/rules'
 import { emergencyStop, getSession, isLinked, logEvent, pauseSending, resumeSending } from '@/lib/wa/state'
 import { normalizePhone } from '@/lib/whatsapp'
@@ -153,6 +153,13 @@ function checkManual(body: string) {
   if (bad.length) throw new z.ZodError([{ code: 'custom', path: ['body'], message: `Solo sirve en los avisos automáticos: ${bad.join(', ')}` }])
 }
 
+/** Si la cola está detenida, el aviso dice por qué: «en cola» a secas parece enviado. */
+async function waiting(tenantId: string, scheduled?: Date) {
+  if (scheduled) return ''
+  const block = await queueBlock(tenantId)
+  return block ? `. Todavía no sale — ${block}` : ''
+}
+
 /** Responder en una conversación. */
 export async function reply(_: ActionState, f: FormData) {
   return run(f, 'reply', async (user, d) => {
@@ -179,7 +186,7 @@ export async function sendOne(_: ActionState, f: FormData) {
       userId: user.id,
     })
     if (!r.ok) throw new Error(r.reason + '.')
-    return { message: 'Mensaje en cola', entityId: r.id }
+    return { message: `Mensaje en cola${await waiting(user.tenantId, schedule(data.scheduledAt, user.tenant.timezone))}`, entityId: r.id }
   })
 }
 
@@ -193,7 +200,7 @@ export async function sendBulk(_: ActionState, f: FormData) {
     const r = await enqueueAudience({ tenantId: user.tenantId, userId: user.id, audience, body, scheduledAt: schedule(d.scheduledAt, user.tenant.timezone) })
     const out = r.skipped.map((s) => `${s.reason}: ${s.n}`).join(' · ')
     if (!r.queued) throw new Error(`No se encoló ningún mensaje. ${out}`)
-    return { message: `${r.queued} mensajes en cola${out ? `. Omitidos — ${out}` : ''}`, details: { queued: r.queued, total: r.total, audience: audience.type } }
+    return { message: `${r.queued} mensajes en cola${await waiting(user.tenantId, schedule(d.scheduledAt, user.tenant.timezone))}${out ? `. Omitidos — ${out}` : ''}`, details: { queued: r.queued, total: r.total, audience: audience.type } }
   })
 }
 
@@ -379,7 +386,7 @@ export async function sendMaintenance(_: ActionState, f: FormData) {
     })
     const out = r.skipped.map((s) => `${s.reason}: ${s.n}`).join(' · ')
     if (!r.queued) throw new Error(`No se encoló ningún aviso. ${out}`)
-    return { message: `${r.queued} avisos en cola${out ? `. Omitidos — ${out}` : ''}`, details: { queued: r.queued, audience: audience.type } }
+    return { message: `${r.queued} avisos en cola${await waiting(user.tenantId, schedule(data.scheduledAt, user.tenant.timezone))}${out ? `. Omitidos — ${out}` : ''}`, details: { queued: r.queued, audience: audience.type } }
   })
 }
 

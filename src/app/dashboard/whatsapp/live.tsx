@@ -311,8 +311,8 @@ export function QueueState() {
   const { live } = useLive()
   if (!live) return null
   return (
-    <p className="text-sm text-muted-foreground">
-      {live.queued} en cola · {live.block ?? 'Lista para enviar'}
+    <p className={live.queued > 0 && live.block ? 'rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900' : 'text-sm text-muted-foreground'}>
+      {live.queued} en cola · {live.block ? `No están saliendo: ${live.block}` : 'Lista para enviar'}
     </p>
   )
 }
