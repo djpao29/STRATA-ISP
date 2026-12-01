@@ -6,7 +6,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { pipeline } from 'stream/promises'
 import yazl from 'yazl'
-import { RowsHash, addPassword, entryWriter, newManifest, openDek, openZip, parseManifest, readLines, rewriteManifest, writeZip, type Manifest } from './format'
+import { RowsHash, entryWriter, newManifest, openDek, openZip, parseManifest, readLines, writeZip, type Manifest } from './format'
 
 const KEY = randomBytes(32).toString('base64')
 const OTHER = randomBytes(32).toString('base64')
@@ -61,7 +61,7 @@ describe('formato del respaldo', () => {
     await expect(read('ok.zip', { encryptionKey: OTHER })).rejects.toThrow(/Escribe la contraseña/)
   })
 
-  it('los datos no quedan legibles en el archivo', async () => {
+  it('el respaldo con contraseña (antiguo) no queda legible', async () => {
     expect((await readFile(p('ok.zip'))).includes('xxxxxxxxxx')).toBe(false)
   })
 
@@ -103,12 +103,16 @@ describe('formato del respaldo', () => {
     await expect(openDek({ ...manifest, kdf: { ...manifest.kdf, N: 2 ** 24 } }, { password: PASS, encryptionKey: OTHER })).rejects.toThrow(/no admitidos/)
   })
 
-  it('a un respaldo automático se le puede poner contraseña para llevarlo a otro servidor', async () => {
-    const m = await build(undefined, 'auto.zip')
-    await expect(read('auto.zip', { password: PASS, encryptionKey: OTHER })).rejects.toThrow(/solo se puede abrir/)
-    const dek = await openDek(m, { encryptionKey: KEY })
-    await rewriteManifest(p('auto.zip'), p('auto2.zip'), await addPassword(m, dek, PASS), dir)
-    expect(await read('auto2.zip', { password: PASS, encryptionKey: OTHER })).toEqual(lines)
+  it('el respaldo normal se abre en cualquier servidor sin contraseña y detecta daños', async () => {
+    const m = await build(undefined, 'open.zip')
+    expect(m.open).toBeTruthy()
+    expect(m.password).toBeNull()
+    expect(await read('open.zip', { encryptionKey: OTHER })).toEqual(lines)
+    const z = await readFile(p('open.zip'))
+    z[z.indexOf('data/t.bin') + 60] ^= 1
+    await writeFile(p('open-bad.zip'), z)
+    await expect(read('open-bad.zip', { encryptionKey: OTHER })).rejects.toThrow()
+    expect(() => parseManifest(JSON.stringify({ ...m, open: 'corta' }))).toThrow()
   })
 
   it('la huella no depende del orden pero sí del contenido y de los repetidos', () => {

@@ -9,17 +9,20 @@ import yazl from 'yazl'
 
 /**
  * Formato del respaldo (.zip):
- *   manifest.json   metadatos no sensibles y la clave del respaldo, envuelta (con contraseña y/o clave del servidor)
+ *   manifest.json   metadatos y la clave del respaldo
  *   LEEME.txt       explicación para quien lo abra
  *   contents.bin    lista de tablas, columnas, filas y huellas (cifrado y autenticado)
  *   data/<tabla>.bin filas en NDJSON + gzip (cifrado y autenticado)
  *
  * Cada .bin es: iv[12] | AES-256-GCM(datos) | tag[16]. El nombre y el id del respaldo se autentican (AAD),
- * así que no se puede alterar, intercambiar ni mezclar una parte sin que la apertura falle.
+ * así que un archivo dañado, truncado o mezclado no se abre.
+ *
+ * Los respaldos NO llevan contraseña, por decisión del dueño del sistema: la clave va dentro (manifest.open), para
+ * poder restaurar en cualquier servidor sin escribir nada. El cifrado aquí solo da integridad, no secreto: quien
+ * tenga el ZIP puede leerlo. Los respaldos antiguos con contraseña se siguen pudiendo abrir con ella.
  */
 export const FORMAT = 'wispx-backup'
 export const FORMAT_VERSION = 1
-export const MIN_PASSWORD = 10
 const MAX_MANIFEST = 1024 * 1024
 const MAX_ENTRIES = 500
 const MAX_LINE = 64 * 1024 * 1024
@@ -36,6 +39,8 @@ export type Manifest = {
   kdf: { salt: string; N: number; r: number; p: number }
   password: Wrapped | null
   server: (Wrapped & { keyId: string }) | null
+  /** Clave del respaldo en claro: se abre sin contraseña. Falta en los respaldos antiguos. */
+  open?: string
 }
 
 const scryptAsync = (pw: string, salt: Buffer, len: number, o: ScryptOptions) =>
@@ -86,11 +91,13 @@ export async function newManifest(opts: { id: string; password?: string; encrypt
   if (opts.password) manifest.password = wrap(dek, await passwordKey(opts.password, manifest.kdf), `${opts.id}:password`)
   const s = serverKey(opts.encryptionKey)
   manifest.server = { ...wrap(dek, s.key, `${opts.id}:server`), keyId: s.keyId }
+  if (!opts.password) manifest.open = dek.toString('base64')
   return { manifest, dek }
 }
 
-/** Abre la clave del respaldo: con la contraseña o, si se creó en este mismo servidor, con su clave. */
+/** Abre la clave del respaldo: directamente o, en los antiguos, con su contraseña o la clave de este servidor. */
 export async function openDek(m: Manifest, opts: { password?: string; encryptionKey: string }) {
+  if (m.open) return Buffer.from(m.open, 'base64')
   if (opts.password && m.password) {
     try {
       return unwrap(m.password, await passwordKey(opts.password, m.kdf), `${m.id}:password`)
@@ -108,11 +115,6 @@ export async function openDek(m: Manifest, opts: { password?: string; encryption
     }
   }
   throw new BackupError(m.password ? 'Escribe la contraseña del respaldo.' : 'Este respaldo solo se puede abrir en el servidor donde se creó.')
-}
-
-export async function addPassword(m: Manifest, dek: Buffer, password: string): Promise<Manifest> {
-  const kdf = { salt: randomBytes(16).toString('base64'), ...KDF }
-  return { ...m, kdf, password: wrap(dek, await passwordKey(password, kdf), `${m.id}:password`) }
 }
 
 // ── Escritura ───────────────────────────────────────────────
@@ -147,8 +149,8 @@ export async function entryWriter(path: string, dek: Buffer, backupId: string, n
 
 const README = `Respaldo de ISP Manager Cloud
 
-Los datos de este archivo estan cifrados (AES-256-GCM). No se pueden leer sin la contrasena
-que se eligio al crearlo: guardala, nadie puede recuperarla.
+CUIDADO: este archivo no tiene contrasena. Quien lo tenga puede leer los datos de los clientes
+y las claves de los equipos. Guardalo en un lugar seguro y no lo compartas.
 
 Para restaurarlo: Configuracion > Backup y Restauracion > Importar.
 `
@@ -235,7 +237,8 @@ export function parseManifest(text: string): Manifest {
   if (m.version !== FORMAT_VERSION) throw new BackupError('El respaldo es de una versión más nueva. Actualiza este servidor antes de importarlo.')
   const ok =
     typeof m.id === 'string' && /^[a-z0-9]{10,40}$/.test(m.id) && typeof m.createdAt === 'string' && !Number.isNaN(Date.parse(m.createdAt)) &&
-    !!m.kdf && typeof m.kdf.salt === 'string' && (m.password === null || isWrapped(m.password)) && (m.server === null || isWrapped(m.server))
+    !!m.kdf && typeof m.kdf.salt === 'string' && (m.password === null || isWrapped(m.password)) && (m.server === null || isWrapped(m.server)) &&
+    (m.open === undefined || (typeof m.open === 'string' && Buffer.from(m.open, 'base64').length === 32))
   if (!ok) throw new BackupError('El manifiesto del respaldo está dañado.')
   return m
 }
@@ -307,23 +310,6 @@ export async function* readLines(zip: BackupZip, dek: Buffer, name: string): Asy
   const error = await done
   if (error) throw error instanceof BackupError ? error : new BackupError(`El respaldo está dañado o fue modificado (${name}).`)
   if (restLen) throw new BackupError(`El respaldo está incompleto (${name}).`)
-}
-
-/** Copia un respaldo cambiando solo su manifiesto (para ponerle contraseña). */
-export async function rewriteManifest(src: string, dest: string, manifest: Manifest, tmpDir: string) {
-  const zip = await openZip(src)
-  const entries: Array<{ name: string; path: string }> = []
-  try {
-    for (const [i, name] of zip.names.filter((n) => n.endsWith('.bin')).entries()) {
-      const path = `${tmpDir}/${manifest.id}-${i}.part`
-      entries.push({ name, path })
-      await pipeline(await zip.stream(name), createWriteStream(path, { mode: 0o600 }))
-    }
-    await writeZip(dest, manifest, entries)
-  } finally {
-    zip.close()
-    await Promise.all(entries.map((e) => unlink(e.path).catch(() => undefined)))
-  }
 }
 
 /** Huella de un conjunto de filas sin importar el orden: suma de los SHA-256 de cada fila. */

@@ -127,9 +127,6 @@ function Resume({ onDone }: { onDone: () => void }) {
 }
 
 function ExportCard({ disabled, onDone }: { disabled: boolean; onDone: () => void }) {
-  const [password, setPassword] = useState('')
-  const [repeat, setRepeat] = useState('')
-  const [account, setAccount] = useState('')
   const [busy, setBusy] = useState(false)
   return (
     <Card>
@@ -139,19 +136,18 @@ function ExportCard({ disabled, onDone }: { disabled: boolean; onDone: () => voi
           Exportar
         </CardTitle>
       </CardHeader>
-      <CardContent>
-        <form
-          className="space-y-3"
-          onSubmit={async (e) => {
-            e.preventDefault()
-            if (password !== repeat) return void toast.error('Las contraseñas del respaldo no coinciden.')
+      <CardContent className="space-y-3">
+        <p className="text-sm text-muted-foreground">
+          Incluye todos los módulos, comprobantes y credenciales de equipos. El archivo <strong>no lleva contraseña</strong>: quien lo tenga puede leerlo, así que guárdalo en un lugar seguro.
+        </p>
+        <Button
+          type="button"
+          disabled={busy || disabled}
+          onClick={async () => {
             setBusy(true)
             try {
-              await call('export', { password, account })
+              await call('export', {})
               toast.success('Respaldo en curso. Lo verás en el historial.')
-              setPassword('')
-              setRepeat('')
-              setAccount('')
               onDone()
             } catch (err) {
               toast.error(errorText(err))
@@ -159,17 +155,9 @@ function ExportCard({ disabled, onDone }: { disabled: boolean; onDone: () => voi
             setBusy(false)
           }}
         >
-          <p className="text-sm text-muted-foreground">
-            Incluye todos los módulos, comprobantes y credenciales de equipos, cifrados con la contraseña que elijas. <strong>Guárdala:</strong> sin ella no se puede abrir en otro servidor.
-          </p>
-          <Field label="Contraseña del respaldo (mínimo 10 caracteres)" type="password" autoComplete="new-password" required minLength={10} maxLength={200} value={password} onChange={(e) => setPassword(e.target.value)} />
-          <Field label="Repite la contraseña del respaldo" type="password" autoComplete="new-password" required value={repeat} onChange={(e) => setRepeat(e.target.value)} />
-          <Field label="Contraseña de tu cuenta" type="password" autoComplete="current-password" required value={account} onChange={(e) => setAccount(e.target.value)} />
-          <Button type="submit" disabled={busy || disabled}>
-            {busy || disabled ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <DatabaseBackup className="mr-2 h-4 w-4" />}
-            {disabled ? 'Operación en curso…' : 'Crear respaldo'}
-          </Button>
-        </form>
+          {busy || disabled ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <DatabaseBackup className="mr-2 h-4 w-4" />}
+          {disabled ? 'Operación en curso…' : 'Crear respaldo'}
+        </Button>
       </CardContent>
     </Card>
   )
@@ -234,7 +222,7 @@ function RestorePanel({ record, onClose }: { record: { id: string; name: string;
   const router = useRouter()
   const ref = useRef<HTMLDivElement>(null)
   const [password, setPassword] = useState('')
-  const [account, setAccount] = useState('')
+  const [needsPassword, setNeedsPassword] = useState(false)
   const [confirm, setConfirm] = useState('')
   const [preview, setPreview] = useState<Preview | null>(null)
   const [busy, setBusy] = useState(false)
@@ -242,15 +230,26 @@ function RestorePanel({ record, onClose }: { record: { id: string; name: string;
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => ref.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), [])
+  const started = useRef(false)
+  useEffect(() => {
+    if (started.current) return
+    started.current = true
+    void check()
+    // Se valida solo, una vez, al abrir el panel.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
-  const check = async (e: React.FormEvent) => {
-    e.preventDefault()
+  const check = async (e?: React.FormEvent) => {
+    e?.preventDefault()
     setBusy(true)
     setError(null)
     try {
       setPreview(await call<Preview>('inspect', { id: record.id, password }))
     } catch (err) {
-      setError(errorText(err))
+      // Respaldo antiguo, de cuando llevaban contraseña: solo entonces se pide.
+      const text = errorText(err)
+      if (/contraseña/.test(text)) setNeedsPassword(true)
+      setError(text)
     }
     setBusy(false)
   }
@@ -260,7 +259,7 @@ function RestorePanel({ record, onClose }: { record: { id: string; name: string;
     setBusy(true)
     setError(null)
     try {
-      const { token } = await call<{ token: string }>('restore', { id: record.id, password, account, confirm })
+      const { token } = await call<{ token: string }>('restore', { id: record.id, password, confirm })
       setPhase('running')
       let lost = 0
       for (;;) {
@@ -313,18 +312,13 @@ function RestorePanel({ record, onClose }: { record: { id: string; name: string;
             </p>
           ) : !preview ? (
             <form onSubmit={check} className="space-y-3 sm:max-w-md">
-              <Field
-                label={record.portable ? 'Contraseña del respaldo (no hace falta si se creó en este servidor)' : 'Este respaldo no tiene contraseña: solo se abre en este servidor'}
-                type="password"
-                autoComplete="off"
-                disabled={!record.portable}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
+              {needsPassword && (
+                <Field label="Contraseña de este respaldo antiguo" type="password" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} />
+              )}
               <div className="flex gap-2">
                 <Button type="submit" disabled={busy}>
                   {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                  Validar y ver contenido
+                  {busy ? 'Validando el archivo…' : 'Validar y ver contenido'}
                 </Button>
                 <Button type="button" variant="ghost" onClick={onClose}>Cerrar</Button>
               </div>
@@ -356,8 +350,7 @@ function RestorePanel({ record, onClose }: { record: { id: string; name: string;
                   {preview.unreadable > 0 && <li>{preview.unreadable} credencial(es) ya eran ilegibles en el servidor de origen y habrá que volver a escribirlas.</li>}
                 </ul>
               </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="Contraseña de tu cuenta actual" type="password" autoComplete="current-password" required value={account} onChange={(e) => setAccount(e.target.value)} />
+              <div className="sm:max-w-md">
                 <Field label="Escribe RESTAURAR para confirmar" required autoComplete="off" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
               </div>
               <div className="flex gap-2">
@@ -376,7 +369,6 @@ function RestorePanel({ record, onClose }: { record: { id: string; name: string;
 }
 
 function History({ records, onRestore, onDone }: { records: RecordRow[]; onRestore: (r: RecordRow) => void; onDone: () => void }) {
-  const [protecting, setProtecting] = useState<RecordRow | null>(null)
   const remove = async (r: RecordRow) => {
     if (!window.confirm(`¿Eliminar «${r.name}» del servidor? No se puede deshacer.`)) return
     try {
@@ -389,7 +381,6 @@ function History({ records, onRestore, onDone }: { records: RecordRow[]; onResto
   }
   return (
     <div className="space-y-4">
-      {protecting && <ProtectForm key={protecting.id} record={protecting} onClose={() => setProtecting(null)} onDone={onDone} />}
       <DataTable title="Historial" headers={['Fecha', 'Tipo', 'Archivo', 'Tamaño', 'Registros', 'Estado', 'Usuario', 'Acciones']} rowCount={records.length} emptyText="Todavía no hay respaldos. Crea el primero.">
         {records.map((r) => {
           const ready = r.status === 'READY' && r.hasFile
@@ -409,18 +400,12 @@ function History({ records, onRestore, onDone }: { records: RecordRow[]; onResto
               </td>
               <td>{r.user ?? '—'}</td>
               <td className="space-x-1 text-right">
-                {ready && r.portable && (
+                {ready && (
                   <Button asChild size="sm" variant="outline">
                     <a href={`/api/backup/file/${r.id}`} download>
                       <Download className="mr-1 h-4 w-4" />
                       Descargar
                     </a>
-                  </Button>
-                )}
-                {ready && !r.portable && (
-                  <Button size="sm" variant="outline" onClick={() => setProtecting(r)}>
-                    <Download className="mr-1 h-4 w-4" />
-                    Descargar…
                   </Button>
                 )}
                 {ready && (
@@ -440,41 +425,5 @@ function History({ records, onRestore, onDone }: { records: RecordRow[]; onResto
         })}
       </DataTable>
     </div>
-  )
-}
-
-function ProtectForm({ record, onClose, onDone }: { record: RecordRow; onClose: () => void; onDone: () => void }) {
-  const [password, setPassword] = useState('')
-  const [account, setAccount] = useState('')
-  const [busy, setBusy] = useState(false)
-  return (
-    <Card>
-      <CardContent className="pt-6">
-        <form
-          className="space-y-3 sm:max-w-md"
-          onSubmit={async (e) => {
-            e.preventDefault()
-            setBusy(true)
-            try {
-              await call('protect', { id: record.id, password, account })
-              onDone()
-              onClose()
-              window.location.assign(`/api/backup/file/${record.id}`)
-            } catch (err) {
-              toast.error(errorText(err))
-              setBusy(false)
-            }
-          }}
-        >
-          <p className="text-sm">Ponle una contraseña a «{record.name}» para descargarlo y poder abrirlo en otro servidor.</p>
-          <Field label="Contraseña del respaldo (mínimo 10 caracteres)" type="password" autoComplete="new-password" required minLength={10} value={password} onChange={(e) => setPassword(e.target.value)} />
-          <Field label="Contraseña de tu cuenta" type="password" autoComplete="current-password" required value={account} onChange={(e) => setAccount(e.target.value)} />
-          <div className="flex gap-2">
-            <Button type="submit" disabled={busy}>Proteger y descargar</Button>
-            <Button type="button" variant="ghost" onClick={onClose}>Cancelar</Button>
-          </div>
-        </form>
-      </CardContent>
-    </Card>
   )
 }

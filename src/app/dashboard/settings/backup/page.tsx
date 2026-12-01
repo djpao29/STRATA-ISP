@@ -19,7 +19,7 @@ export default async function BackupPage() {
       <BackToSettings />
       <PageHeader
         title="Backup y Restauración"
-        description="Guarda todos los datos del sistema en un archivo ZIP protegido con contraseña y recupéralos en este u otro servidor."
+        description="Guarda todos los datos del sistema en un archivo ZIP y recupéralos en este u otro servidor."
       />
       <BackupManager
         paused={!!paused}

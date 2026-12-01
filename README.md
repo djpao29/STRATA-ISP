@@ -274,8 +274,9 @@ WireGuard: `wispx-wg-sync` (timer de systemd, cada minuto) regenera `/etc/wiregu
 `prisma/wg-sync.ts`.
 
 **Backup y Restauración** (Configuración › Backup y Restauración, solo administradores): exporta todos los datos
-de la empresa a un ZIP cifrado con contraseña, que se puede descargar e importar en otro servidor. Las credenciales
-se descifran dentro del ZIP cifrado y se recifran con la `ENCRYPTION_KEY` del destino. Antes de restaurar se crea
+de la empresa a un ZIP que se puede descargar e importar en otro servidor. **El ZIP no lleva contraseña**: quien lo
+tenga puede leer los datos y las claves de los equipos; guárdalo en un lugar seguro. Al restaurar, las credenciales
+se cifran con la `ENCRYPTION_KEY` del destino. Antes de restaurar se crea
 otro respaldo; la restauración va en una sola transacción, se comprueba fila por fila y deja las tareas automáticas
 en pausa hasta reanudarlas. Los archivos viven en `BACKUP_DIR` (volumen `backups_data`). Tamaño máximo de subida:
 `BACKUP_MAX_MB` (2048); si hay un proxy delante, ajusta también su límite. El código, `.env` y las claves del

@@ -4,15 +4,12 @@ import { mkdir, readdir, rename, rm, stat, statfs } from 'fs/promises'
 import { basename, join, resolve } from 'path'
 import { Readable, Transform } from 'stream'
 import { pipeline } from 'stream/promises'
-import bcrypt from 'bcryptjs'
-import { RateLimiterMemory } from 'rate-limiter-flexible'
 import type { BackupKind, BackupRecord } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { audit } from '@/lib/audit'
-import { env } from '@/lib/env'
 import { modulesSummary } from './catalog'
 import { checkCompatible, exportBackup, openBackup, restoreBackup, verifyArchive, type Contents } from './engine'
-import { BackupError, MIN_PASSWORD, addPassword, openDek, openZip, rewriteManifest, sha256File } from './format'
+import { BackupError, openZip, sha256File } from './format'
 
 export type BackupUser = { id: string; tenantId: string; name: string }
 
@@ -24,29 +21,10 @@ type State = { busy: boolean; results: Map<string, { record: string; expires: nu
 const g = globalThis as unknown as { __wispxBackup?: State }
 const state = (g.__wispxBackup ??= { busy: false, results: new Map() })
 
-const reauth = new RateLimiterMemory({ points: 5, duration: 15 * 60 })
-
 async function ensureDir() {
   await mkdir(backupDir(), { recursive: true, mode: 0o700 })
   const fs = await statfs(backupDir())
   if (fs.bavail * fs.bsize < MIN_FREE) throw new BackupError('Queda muy poco espacio en el disco del servidor. Libera espacio o borra respaldos antiguos.')
-}
-
-/** Confirma que quien pide la operación conoce la contraseña de su cuenta (no basta con una sesión abierta). */
-export async function confirmPassword(userId: string, password: string) {
-  const limit = await reauth.get(userId)
-  if (limit && limit.consumedPoints >= 5) throw new BackupError('Demasiados intentos. Espera 15 minutos.')
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { password: true, isActive: true } })
-  if (!user?.isActive || !(await bcrypt.compare(password, user.password))) {
-    await reauth.consume(userId).catch(() => undefined)
-    throw new BackupError('La contraseña de tu cuenta no es correcta.')
-  }
-  await reauth.delete(userId)
-}
-
-export function checkBackupPassword(password: string) {
-  if (password.length < MIN_PASSWORD) throw new BackupError(`La contraseña del respaldo debe tener al menos ${MIN_PASSWORD} caracteres.`)
-  if (password.length > 200) throw new BackupError('La contraseña del respaldo es demasiado larga.')
 }
 
 const newId = () => randomBytes(12).toString('hex')
@@ -88,10 +66,10 @@ function claim() {
   state.busy = true
 }
 
-async function runExport(record: BackupRecord, password?: string) {
+async function runExport(record: BackupRecord) {
   const file = `${record.id}.zip`
   try {
-    const c = await exportBackup({ tenantId: record.tenantId, id: record.id, dest: filePath(file), password })
+    const c = await exportBackup({ tenantId: record.tenantId, id: record.id, dest: filePath(file) })
     await prisma.backupRecord.update({
       where: { id: record.id },
       data: {
@@ -116,13 +94,12 @@ async function newRecord(user: BackupUser, kind: BackupKind, name: string, porta
 }
 
 /** Empieza un respaldo en segundo plano y devuelve su registro. */
-export async function startExport(user: BackupUser, password: string) {
-  checkBackupPassword(password)
+export async function startExport(user: BackupUser) {
   claim()
   try {
     await ensureDir()
     const record = await newRecord(user, 'MANUAL', `respaldo-${stamp()}.zip`, true)
-    void runExport(record, password)
+    void runExport(record)
       .then((c) => audit({ tenantId: user.tenantId, userId: user.id, action: 'backup.create', entity: 'Backup', entityId: record.id, details: { rows: c.tables.reduce((s, t) => s + t.rows, 0) } }))
       .catch(() => undefined)
       .finally(() => (state.busy = false))
@@ -150,7 +127,7 @@ export async function saveUpload(user: BackupUser, body: ReadableStream<Uint8Arr
     })
     await pipeline(Readable.fromWeb(body as Parameters<typeof Readable.fromWeb>[0]), counter, createWriteStream(part, { mode: 0o600 }))
     const zip = await openZip(part)
-    const portable = !!zip.manifest.password
+    const portable = !!zip.manifest.open || !!zip.manifest.password
     zip.close()
     await rename(part, filePath(`${id}.zip`))
     const name = originalName.replace(/[^\w.\- ]+/g, '_').slice(0, 100) || 'respaldo.zip'
@@ -222,9 +199,8 @@ export async function startRestore(user: BackupUser, id: string, password?: stri
           backup,
           tenantId: user.tenantId,
           beforeReplace: async () => {
-            // Con la misma contraseña, para que este respaldo también se pueda abrir en otro servidor.
-            const pre = await newRecord(user, 'PRE_RESTORE', `antes-de-restaurar-${stamp()}.zip`, !!password)
-            await runExport(pre, password)
+            const pre = await newRecord(user, 'PRE_RESTORE', `antes-de-restaurar-${stamp()}.zip`, true)
+            await runExport(pre)
           },
         })
         const tenantId = backup.contents.tenant.id
@@ -250,29 +226,6 @@ export async function restoreStatus(token: string) {
   const r = state.results.get(token)
   if (!r || r.expires < Date.now()) return null
   return prisma.backupRecord.findUnique({ where: { id: r.record }, select: { status: true, detail: true } })
-}
-
-/** Pone contraseña a un respaldo automático para poder descargarlo y abrirlo en otro servidor. */
-export async function protect(user: BackupUser, id: string, password: string) {
-  checkBackupPassword(password)
-  const record = await getRecord(user.tenantId, id)
-  const path = recordPath(record)
-  if (record.portable) throw new BackupError('Este respaldo ya tiene contraseña.')
-  claim()
-  const part = join(backupDir(), `.tmp-${record.id}.part`)
-  try {
-    await ensureDir()
-    const zip = await openZip(path)
-    const manifest = zip.manifest
-    zip.close()
-    const dek = await openDek(manifest, { encryptionKey: env().ENCRYPTION_KEY })
-    await rewriteManifest(path, part, await addPassword(manifest, dek, password), backupDir())
-    await rename(part, path)
-    await prisma.backupRecord.update({ where: { id }, data: { portable: true, sha256: await sha256File(path), size: (await stat(path)).size } })
-  } finally {
-    await rm(part, { force: true })
-    state.busy = false
-  }
 }
 
 export async function removeBackup(user: BackupUser, id: string) {

@@ -25,7 +25,7 @@ type Dump = Pick<Table, 'name' | 'columns' | 'secrets' | 'hasFiles' | 'scope'>
 /**
  * Recorre las filas de una tabla de la empresa con un cursor (sin cargarla entera en memoria).
  * El JSON lo arma PostgreSQL y no se reinterpreta aquí: enteros grandes, decimales y archivos no pierden precisión.
- * Los secretos salen descifrados (el archivo del respaldo va cifrado) para poder recifrarlos en otro servidor.
+ * Los secretos salen descifrados para poder cifrarlos con la clave del servidor donde se restaure.
  */
 async function dumpTable(tx: Tx, t: Dump, tenantId: string, onRow: (line: string) => unknown) {
   const cur = `bk_${randomUUID().replace(/-/g, '')}`
@@ -74,8 +74,8 @@ async function migrations(tx: Tx) {
 }
 
 /** Genera el ZIP con todos los datos de la empresa, de una foto consistente de la base. */
-export async function exportBackup(opts: { tenantId: string; id: string; dest: string; password?: string }) {
-  const { manifest, dek } = await newManifest({ id: opts.id, password: opts.password, encryptionKey: env().ENCRYPTION_KEY })
+export async function exportBackup(opts: { tenantId: string; id: string; dest: string }) {
+  const { manifest, dek } = await newManifest({ id: opts.id, encryptionKey: env().ENCRYPTION_KEY })
   const tmp = join(opts.dest, '..', `.tmp-${opts.id}`)
   await mkdir(tmp, { recursive: true, mode: 0o700 })
   try {
@@ -113,7 +113,7 @@ export async function exportBackup(opts: { tenantId: string; id: string; dest: s
       ...contents.tables.map((t) => ({ name: `data/${t.name}.bin`, path: join(tmp, `${t.name}.bin`) })),
     ])
     // Un respaldo que no se puede leer no sirve: se vuelve a abrir y se comprueba entero antes de darlo por bueno.
-    const check = await openBackup(opts.dest, opts.password)
+    const check = await openBackup(opts.dest)
     try {
       await verifyArchive(check)
     } finally {

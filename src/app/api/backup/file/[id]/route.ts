@@ -14,7 +14,6 @@ export async function GET(request: Request, { params }: { params: { id: string }
     async (user) => {
       const r = await getRecord(user.tenantId, params.id)
       const path = recordPath(r)
-      if (!r.portable) return fail('Ponle una contraseña antes de descargarlo.')
       const info = await stat(path).catch(() => null)
       if (!info) return fail('El archivo ya no está en el servidor.', 404)
       await audit({ tenantId: user.tenantId, userId: user.id, action: 'backup.download', entity: 'Backup', entityId: r.id, details: { name: r.name } })
