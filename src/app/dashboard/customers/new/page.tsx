@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma'
+import { customerListHref } from '@/lib/customer-list'
 import { requireUser } from '@/lib/session'
 import { createCustomer } from '../actions'
 import { NewCustomerForm } from './new-customer-form'
@@ -6,7 +7,7 @@ import { NewCustomerForm } from './new-customer-form'
 export const metadata = { title: 'Nuevo cliente' }
 export const dynamic = 'force-dynamic'
 
-export default async function NewCustomerPage() {
+export default async function NewCustomerPage({ searchParams }: { searchParams: { back?: string | string[] } }) {
   const user = await requireUser('customersWrite')
   const tenantId = user.tenantId
   const [zones, routers, plans, freeOnus, discovered, olts, speedPlans, naps, models] = await Promise.all([
@@ -33,6 +34,7 @@ export default async function NewCustomerPage() {
       <div className="rounded-lg border bg-white p-4 shadow-sm sm:p-6">
         <NewCustomerForm
           action={createCustomer}
+          cancelHref={customerListHref(searchParams.back)}
           currency={user.tenant.currency}
           zones={zones.map((z) => ({ value: z.id, label: `${z.name} (factura día ${z.invoiceDay}, corte día ${z.suspendDay})` }))}
           routers={routers.filter((r) => r.type === 'MIKROTIK').map((r) => ({ value: r.id, label: `${r.name} (${r.host})` }))}

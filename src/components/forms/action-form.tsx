@@ -10,6 +10,9 @@ import { cn } from '@/lib/utils'
 
 type Action = (state: ActionState, formData: FormData) => Promise<ActionState>
 
+// Si la acción redirige a la misma página, React entrega un estado sin definir.
+const EMPTY: ActionState = {}
+
 const FieldErrors = createContext<ActionState['fieldErrors']>(undefined)
 
 export function useFieldError(name: string) {
@@ -34,7 +37,8 @@ export function ActionForm({
   /** Se llama cuando la acción termina bien (p. ej. para cerrar una ventana). */
   onSuccess?: () => void
 }) {
-  const [state, formAction] = useFormState(action, {})
+  const [result, formAction] = useFormState(action, EMPTY)
+  const state = result ?? EMPTY
   const ref = useRef<HTMLFormElement>(null)
   const onSuccessRef = useRef(onSuccess)
   onSuccessRef.current = onSuccess
@@ -79,7 +83,8 @@ export function ActionButton({
   fields?: Record<string, string>
   confirm?: string
 } & ButtonProps) {
-  const [state, formAction] = useFormState(action, {})
+  const [result, formAction] = useFormState(action, EMPTY)
+  const state = result ?? EMPTY
 
   useEffect(() => {
     if (state.error) toast.error(state.error)

@@ -33,6 +33,7 @@ function Section({ title, icon, children, className }: { title: string; icon?: R
 
 export function NewCustomerForm({
   action,
+  cancelHref,
   routers,
   plans,
   zones,
@@ -41,6 +42,7 @@ export function NewCustomerForm({
   currency,
 }: {
   action: (state: ActionState, formData: FormData) => Promise<ActionState>
+  cancelHref: string
   routers: Option[]
   plans: PlanOpt[]
   zones: Option[]
@@ -432,7 +434,7 @@ export function NewCustomerForm({
       </div>
 
       <div className="flex items-center justify-end gap-3 border-t pt-4">
-        <Link href="/dashboard/customers" className="px-3 text-sm text-gray-700 hover:underline">
+        <Link href={cancelHref} className="px-3 text-sm text-gray-700 hover:underline">
           Cancelar
         </Link>
         <SubmitButton className="bg-blue-600 px-6 hover:bg-blue-700">Guardar cliente</SubmitButton>

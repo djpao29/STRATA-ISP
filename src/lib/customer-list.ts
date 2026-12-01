@@ -108,3 +108,28 @@ export function filterParams(f: CustomerFilters, over: Partial<Record<keyof Cust
   }
   return sp
 }
+
+/**
+ * Posición en la lista (página, filtros, búsqueda y orden) que viaja en `?back=` hasta la ficha para poder volver.
+ * Al leerla solo se aceptan los parámetros conocidos: el destino siempre es la propia lista.
+ */
+export function readBack(back: string | string[] | undefined | null) {
+  const sp = new URLSearchParams((one(back ?? undefined) ?? '').slice(0, 1000))
+  const page = Number(sp.get('page'))
+  return filterParams(readCustomerFilters(Object.fromEntries(sp)), { page: Number.isInteger(page) && page > 1 ? page : undefined }).toString()
+}
+
+/** Dirección de la lista en la posición guardada. */
+export function customerListHref(back?: string | string[] | null) {
+  const s = readBack(back)
+  return `/dashboard/customers${s ? `?${s}` : ''}`
+}
+
+/** Dirección de la ficha de un cliente, recordando desde dónde se abrió (`back` vacío = primera página sin filtros). */
+export function customerHref(id: string, back?: string | null, tab?: string) {
+  const sp = new URLSearchParams()
+  if (tab && tab !== 'general') sp.set('tab', tab)
+  if (back != null) sp.set('back', back)
+  const s = sp.toString()
+  return `/dashboard/customers/${id}${s ? `?${s}` : ''}`
+}

@@ -5,6 +5,7 @@ import { Fragment, useState } from 'react'
 import { Ban, CalendarX2, ChevronDown, Eye, MapPin, Pause, Phone, Play, Trash2 } from 'lucide-react'
 import { ActionButton } from '@/components/forms/action-form'
 import type { ActionState } from '@/lib/actions'
+import { customerHref } from '@/lib/customer-list'
 import { cn } from '@/lib/utils'
 
 type Action = (state: ActionState, formData: FormData) => Promise<ActionState>
@@ -35,7 +36,7 @@ const STATUS_BADGE: Record<CustomerRowData['status'], [string, string]> = {
 
 const iconBtn = 'h-7 w-7 p-0 rounded-md'
 
-export function CustomerRow({ c, canWrite, setStatus, remove }: { c: CustomerRowData; canWrite: boolean; setStatus: Action; remove: Action }) {
+export function CustomerRow({ c, back, canWrite, setStatus, remove }: { c: CustomerRowData; back: string; canWrite: boolean; setStatus: Action; remove: Action }) {
   const [open, setOpen] = useState(false)
   const active = c.services.filter((s) => s.active).length
   const [label, color] = STATUS_BADGE[c.status]
@@ -43,7 +44,7 @@ export function CustomerRow({ c, canWrite, setStatus, remove }: { c: CustomerRow
 
   return (
     <Fragment>
-      <tr className="border-b border-gray-100 align-middle hover:bg-gray-50/70">
+      <tr id={`cliente-${c.id}`} className="border-b border-gray-100 align-middle hover:bg-gray-50/70">
         <td className="whitespace-nowrap px-3 py-3">
           <div className="flex items-center gap-1.5">
             {c.services.length > 0 ? (
@@ -64,7 +65,7 @@ export function CustomerRow({ c, canWrite, setStatus, remove }: { c: CustomerRow
           </div>
         </td>
         <td className="px-3 py-3">
-          <Link href={`/dashboard/customers/${c.id}`} className="font-semibold uppercase text-gray-900 hover:text-blue-700">
+          <Link href={customerHref(c.id, back)} className="font-semibold uppercase text-gray-900 hover:text-blue-700">
             {c.name}
           </Link>
           {c.cedula && <div className="text-xs text-gray-500">{c.cedula}</div>}
@@ -118,7 +119,7 @@ export function CustomerRow({ c, canWrite, setStatus, remove }: { c: CustomerRow
         <td className="whitespace-nowrap px-3 py-3 print:hidden">
           <div className="flex items-center justify-end gap-1">
             <Link
-              href={`/dashboard/customers/${c.id}`}
+              href={customerHref(c.id, back)}
               title="Ver cliente"
               aria-label={`Ver a ${c.name}`}
               className="flex h-7 w-7 items-center justify-center rounded-md text-blue-600 hover:bg-blue-50"
@@ -167,7 +168,7 @@ export function CustomerRow({ c, canWrite, setStatus, remove }: { c: CustomerRow
             {canWrite && (
               <ActionButton
                 action={remove}
-                fields={{ id: c.id }}
+                fields={{ id: c.id, back }}
                 variant="ghost"
                 className={cn(iconBtn, 'text-red-600 hover:bg-red-50')}
                 title="Eliminar"

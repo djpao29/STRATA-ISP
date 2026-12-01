@@ -23,9 +23,11 @@ import { requireUser } from '@/lib/session'
 import { can } from '@/lib/permissions'
 import { formatCurrency, formatDate, formatDay, formatDateTime, toNumber } from '@/lib/format'
 import { CLIENT_MODE, CUSTOMER_STATUS, PAYMENT_METHOD } from '@/lib/labels'
+import { customerHref, customerListHref, readBack } from '@/lib/customer-list'
 import { cn } from '@/lib/utils'
 import { addService, changeZone, deleteCustomer, deleteService, setCustomerStatus, toggleService, updateCustomer } from '../actions'
 import { manageAction } from '../../zones/actions'
+import { RememberCustomer } from '../list-position'
 import { CustomerForm } from '../customer-form'
 import { ServiceForm } from './service-form'
 import { EquipmentReminder } from '../../finance/equipment/reminder'
@@ -55,7 +57,7 @@ export default async function CustomerDetailPage({
   searchParams,
 }: {
   params: { id: string }
-  searchParams: { alta?: string; altaError?: string; tab?: string }
+  searchParams: { alta?: string; altaError?: string; tab?: string; back?: string | string[] }
 }) {
   const user = await requireUser('customers')
   const customer = await prisma.customer.findFirst({
@@ -68,6 +70,8 @@ export default async function CustomerDetailPage({
   if (!customer) notFound()
 
   const section: Section = SECTIONS.some((s) => s.key === searchParams.tab) ? (searchParams.tab as Section) : 'general'
+  // Posición de la lista desde la que se abrió; null si se llegó desde otra pantalla.
+  const back = searchParams.back === undefined ? null : readBack(searchParams.back)
   const tz = user.tenant.timezone
   const currency = user.tenant.currency
   const canWrite = can(user.role, 'customersWrite')
@@ -86,8 +90,9 @@ export default async function CustomerDetailPage({
 
   return (
     <div className="space-y-4">
+      {back !== null && <RememberCustomer id={customer.id} back={back} />}
       <div className="flex items-center gap-3">
-        <Link href="/dashboard/customers" aria-label="Volver a clientes" className="rounded-md p-1 text-gray-500 hover:bg-gray-100 hover:text-gray-900">
+        <Link href={customerListHref(back)} aria-label="Volver a clientes" className="rounded-md p-1 text-gray-500 hover:bg-gray-100 hover:text-gray-900">
           <ArrowLeft className="h-5 w-5" />
         </Link>
         <h1 className="text-2xl font-bold text-gray-900">Detalle Cliente</h1>
@@ -152,7 +157,7 @@ export default async function CustomerDetailPage({
                 return (
                   <Link
                     key={s.key}
-                    href={`/dashboard/customers/${customer.id}${s.key === 'general' ? '' : `?tab=${s.key}`}`}
+                    href={customerHref(customer.id, back, s.key)}
                     aria-current={active ? 'page' : undefined}
                     className={cn(
                       'flex items-center gap-3 border-l-4 px-4 py-2.5 text-sm transition',
@@ -169,13 +174,13 @@ export default async function CustomerDetailPage({
         </aside>
 
         <div className="min-w-0 space-y-4">
-          {section === 'general' && <GeneralSection customerId={customer.id} tenantId={user.tenantId} canWrite={canWrite} tz={tz} />}
+          {section === 'general' && <GeneralSection back={back} customerId={customer.id} tenantId={user.tenantId} canWrite={canWrite} tz={tz} />}
           {section === 'servicios' && <ServicesSection customerId={customer.id} tenantId={user.tenantId} role={user.role} canWrite={canWrite} currency={currency} tz={tz} />}
           {section === 'facturas' && <InvoicesSection customerId={customer.id} canBill={can(user.role, 'billing')} currency={currency} />}
           {section === 'promesas' && <PromisesSection customerId={customer.id} canFinance={can(user.role, 'finance')} currency={currency} tz={tz} />}
           {section === 'soporte' && <SupportSection customerId={customer.id} canSupport={can(user.role, 'support')} tz={tz} />}
           {section === 'log' && <LogSection customerId={customer.id} tenantId={user.tenantId} canRetry={can(user.role, 'zonesWrite')} tz={tz} />}
-          {section === 'configuracion' && <ConfigSection customerId={customer.id} tenantId={user.tenantId} canWrite={canWrite} tz={tz} />}
+          {section === 'configuracion' && <ConfigSection back={back} customerId={customer.id} tenantId={user.tenantId} canWrite={canWrite} tz={tz} />}
         </div>
       </div>
     </div>
@@ -212,7 +217,7 @@ function Info({ label, children }: { label: string; children: React.ReactNode })
 
 // ── Datos generales ─────────────────────────────────────────
 
-async function GeneralSection({ customerId, tenantId, canWrite, tz }: { customerId: string; tenantId: string; canWrite: boolean; tz: string }) {
+async function GeneralSection({ back, customerId, tenantId, canWrite, tz }: { back: string | null; customerId: string; tenantId: string; canWrite: boolean; tz: string }) {
   const customer = await prisma.customer.findUniqueOrThrow({ where: { id: customerId } })
   if (canWrite) {
     const zones = (await prisma.zone.findMany({ where: { tenantId, isActive: true }, orderBy: { invoiceDay: 'asc' } })).map((z) => ({
@@ -221,7 +226,7 @@ async function GeneralSection({ customerId, tenantId, canWrite, tz }: { customer
     }))
     return (
       <Panel title="Información Personal" action={<span className="text-xs text-muted-foreground">Cliente desde {formatDay(customer.createdAt, tz)}</span>}>
-        <CustomerForm action={updateCustomer.bind(null, customer.id)} customer={customer} zones={zones} submitLabel="Guardar datos" showTitle={false} />
+        <CustomerForm action={updateCustomer.bind(null, customer.id, back)} customer={customer} zones={zones} submitLabel="Guardar datos" showTitle={false} />
       </Panel>
     )
   }
@@ -658,7 +663,7 @@ async function LogSection({ customerId, tenantId, canRetry, tz }: { customerId: 
 
 // ── Configuración ───────────────────────────────────────────
 
-async function ConfigSection({ customerId, tenantId, canWrite, tz }: { customerId: string; tenantId: string; canWrite: boolean; tz: string }) {
+async function ConfigSection({ back, customerId, tenantId, canWrite, tz }: { back: string | null; customerId: string; tenantId: string; canWrite: boolean; tz: string }) {
   const customer = await prisma.customer.findUniqueOrThrow({ where: { id: customerId }, include: { zone: true, tenant: { select: { timezone: true } } } })
   const local = localNowIn(customer.tenant.timezone)
   const cycle = customer.zone ? cycleInfo(customer.zone, lastCycleStart(customer.zone, local)) : null
@@ -758,7 +763,7 @@ async function ConfigSection({ customerId, tenantId, canWrite, tz }: { customerI
             <p className="text-muted-foreground">Solo se puede eliminar si no tiene facturas ni pagos. Si los tiene, cámbialo a «Cancelado».</p>
             <ActionButton
               action={deleteCustomer}
-              fields={{ id: customer.id }}
+              fields={{ id: customer.id, back: back ?? '' }}
               variant="outline"
               size="sm"
               className="border-red-200 text-red-600 hover:bg-red-50"

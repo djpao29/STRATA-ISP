@@ -19,6 +19,7 @@ import {
 } from '@/lib/customer-list'
 import { deleteCustomer, setCustomerStatus } from './actions'
 import { CustomerRow, type CustomerRowData } from './customer-row'
+import { RestoreCustomer } from './list-position'
 import { ExportButtons, FilterSelect, SearchBox, Tabs } from './list-filters'
 
 export const metadata = { title: 'Clientes' }
@@ -110,15 +111,17 @@ export default async function CustomersPage({ searchParams }: Props) {
     const s = filterParams(f, over).toString()
     return `/dashboard/customers${s ? `?${s}` : ''}`
   }
+  const back = filterParams(f, { page }).toString()
   const opt = (all: string, list: Array<{ id: string; name: string }>) => [{ value: '', label: all }, ...list.map((x) => ({ value: x.id, label: x.name }))]
 
   return (
     <div className="space-y-4">
+      <RestoreCustomer back={back} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-bold text-gray-900">Gestión de Clientes</h1>
         {canWrite && (
           <Link
-            href="/dashboard/customers/new"
+            href={`/dashboard/customers/new${back ? `?back=${encodeURIComponent(back)}` : ''}`}
             className="inline-flex h-9 items-center gap-2 rounded-md bg-indigo-600 px-4 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 print:hidden"
           >
             <UserPlus className="h-4 w-4" />
@@ -197,7 +200,7 @@ export default async function CustomersPage({ searchParams }: Props) {
             </thead>
             <tbody>
               {rows.map((c) => (
-                <CustomerRow key={c.id} c={c} canWrite={canWrite} setStatus={setCustomerStatus} remove={deleteCustomer} />
+                <CustomerRow key={c.id} c={c} back={back} canWrite={canWrite} setStatus={setCustomerStatus} remove={deleteCustomer} />
               ))}
               {rows.length === 0 && (
                 <tr>

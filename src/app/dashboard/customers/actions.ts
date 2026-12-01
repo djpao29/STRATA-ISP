@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation'
 import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { requireActionUser } from '@/lib/session'
+import { customerListHref } from '@/lib/customer-list'
 import { audit } from '@/lib/audit'
 import { formToObject, optionalText, toActionError, type ActionState } from '@/lib/actions'
 import { createCustomerWithService } from '@/lib/onboarding'
@@ -171,7 +172,8 @@ export async function createCustomer(_: ActionState, formData: FormData): Promis
   redirect(target)
 }
 
-export async function updateCustomer(id: string, _: ActionState, formData: FormData): Promise<ActionState> {
+/** `back`: posición de la lista desde la que se abrió (null si se llegó de otra pantalla: se queda en la ficha). */
+export async function updateCustomer(id: string, back: string | null, _: ActionState, formData: FormData): Promise<ActionState> {
   try {
     const user = await requireActionUser('customersWrite')
     const before = await findOwned(id, user.tenantId)
@@ -187,7 +189,7 @@ export async function updateCustomer(id: string, _: ActionState, formData: FormD
     return toActionError(error)
   }
   revalidatePath('/dashboard/customers')
-  redirect(`/dashboard/customers/${id}`)
+  redirect(back === null ? `/dashboard/customers/${id}` : customerListHref(back))
 }
 
 export async function setCustomerStatus(_: ActionState, formData: FormData): Promise<ActionState> {
@@ -244,7 +246,7 @@ export async function deleteCustomer(_: ActionState, formData: FormData): Promis
     return toActionError(error)
   }
   revalidatePath('/dashboard/customers')
-  redirect('/dashboard/customers')
+  redirect(customerListHref(String(formData.get('back') ?? '')))
 }
 
 // ── Servicios ────────────────────────────────────────────────
