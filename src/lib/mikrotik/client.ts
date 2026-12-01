@@ -124,6 +124,13 @@ function describeHttpError(status: number, body: string): RouterOSError {
   return new RouterOSError(`El router respondió ${status}${detail ? `: ${detail}` : ''}`, 'protocol', status)
 }
 
+/** RouterOS no entiende «+» como espacio (lo que escribe URLSearchParams): buscar «PLAN 5 MEGAS» no encontraba nada. */
+export function encodeQuery(query: Record<string, string>) {
+  return Object.entries(query)
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .join('&')
+}
+
 function rawRequest(
   conn: RouterConnection,
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
@@ -131,7 +138,7 @@ function rawRequest(
   query?: Record<string, string>,
   body?: unknown
 ): Promise<unknown> {
-  const qs = query && Object.keys(query).length ? `?${new URLSearchParams(query).toString()}` : ''
+  const qs = query && Object.keys(query).length ? `?${encodeQuery(query)}` : ''
   const payload = body === undefined ? undefined : JSON.stringify(body)
   const lib = conn.useHttps ? https : http
   const timeoutMs = conn.timeoutMs ?? 8000

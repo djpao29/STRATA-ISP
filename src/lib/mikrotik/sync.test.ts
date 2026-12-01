@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { encodeQuery } from './client'
 import { compare, configProblem, queueDiffs, type Snapshot, type SyncService } from './sync'
 
 const plan = { name: 'P10', kind: 'PPPOE' as const, upload: 10, download: 20, burst: null, priorityUp: 8, priorityDown: 8, pppProfile: 'P10' }
@@ -57,4 +58,8 @@ it('exige los datos necesarios', () => {
   expect(configProblem({ ...que, ipAddress: null })).toMatch(/IP/)
   expect(configProblem({ ...ppp, plan: que.plan })).toMatch(/Simple Queue/)
   expect(configProblem({ ...que, mode: 'DHCP' })).toBeNull()
+})
+
+it('busca nombres con espacios y símbolos como los entiende RouterOS', () => {
+  expect(encodeQuery({ name: 'PLAN 5 MEGAS+ñ&=' })).toBe('name=PLAN%205%20MEGAS%2B%C3%B1%26%3D')
 })
