@@ -225,7 +225,7 @@ const ID = String.raw`\*[0-9A-Fa-f]+`
 const QUEUE_FIELDS = ['max-limit', 'priority', 'burst-limit', 'burst-threshold', 'burst-time']
 const WRITE_RULES: Array<{ method: 'PUT' | 'PATCH' | 'DELETE'; path: RegExp; fields?: string[] }> = [
   // Habilitar / deshabilitar el usuario PPP del cliente, o ajustarle el perfil, la clave y la IP (sincronización).
-  { method: 'PATCH', path: new RegExp(`^/ppp/secret/${ID}$`), fields: ['disabled', 'profile', 'password', 'remote-address'] },
+  { method: 'PATCH', path: new RegExp(`^/ppp/secret/${ID}$`), fields: ['disabled', 'profile', 'password', 'remote-address', 'name'] },
   // Alta del usuario PPPoE de un cliente nuevo (nunca se borra desde aquí).
   { method: 'PUT', path: /^\/ppp\/secret$/, fields: ['name', 'password', 'profile', 'service', 'comment', 'remote-address'] },
   // Perfiles PPP de los planes PPPoE: crear o ajustar la velocidad.
@@ -233,7 +233,7 @@ const WRITE_RULES: Array<{ method: 'PUT' | 'PATCH' | 'DELETE'; path: RegExp; fie
   { method: 'PATCH', path: new RegExp(`^/ppp/profile/${ID}$`), fields: ['rate-limit'] },
   // Colas simples de clientes de planes Simple Queue: crear o ajustar.
   { method: 'PUT', path: /^\/queue\/simple$/, fields: ['name', 'target', 'comment', ...QUEUE_FIELDS] },
-  { method: 'PATCH', path: new RegExp(`^/queue/simple/${ID}$`), fields: QUEUE_FIELDS },
+  { method: 'PATCH', path: new RegExp(`^/queue/simple/${ID}$`), fields: [...QUEUE_FIELDS, 'target', 'disabled'] },
   // Cerrar la sesión PPP activa (para que el corte sea inmediato).
   { method: 'DELETE', path: new RegExp(`^/ppp/active/${ID}$`) },
   // Agregar / quitar la IP del cliente de la lista de cortes.
@@ -252,6 +252,10 @@ export async function rosWrite<T = unknown>(
   const extra = Object.keys(body ?? {}).filter((k) => !rule.fields?.includes(k))
   if (extra.length) throw new RouterOSError(`Campos no permitidos en ${method} ${path}: ${extra.join(', ')}`, 'bad_request')
 
+  // Una cola de cliente apunta siempre a un solo equipo: nunca a una red (limitaría a otros clientes).
+  if (method === 'PATCH' && body?.target !== undefined && !/^\d{1,3}(\.\d{1,3}){3}\/32$/.test(body.target)) {
+    throw new RouterOSError(`Campos no permitidos en ${method} ${path}: target`, 'bad_request')
+  }
   const key = `${conn.host}:${conn.port}:${conn.username}`
   // Sin reintento automático aquí: la cola de acciones decide cuándo reintentar.
   return enqueue(key, async () => (await rawRequest(conn, method, path, undefined, body)) as T)

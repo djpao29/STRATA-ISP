@@ -13,7 +13,7 @@ import { compare, configProblem, isPpp, readClient, readRouter, syncClient, type
 /** Estado que se muestra de cada cliente. NONE = sin servicio o cancelado: no hay nada que sincronizar. */
 export type SyncState = 'SYNCED' | 'PENDING' | 'ERROR'
 
-const include = {
+export const include = {
   customer: { select: { id: true, firstName: true, lastName: true, code: true, status: true, phone: true } },
   plan: true,
   router: true,
@@ -25,6 +25,13 @@ export type FullService = Prisma.ServiceGetPayload<{ include: typeof include }>
 /** Nombre apto para RouterOS. */
 export function rosName(c: { firstName: string; lastName: string; code: number | null }) {
   return `${c.firstName} ${c.lastName}`.replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 50) || `cliente-${c.code}`
+}
+
+/** Plan con los parámetros propios del servicio, si los tiene. */
+export function effectivePlan<P extends FullService['plan']>(s: Pick<FullService, 'customUpload' | 'customDownload' | 'customBurst' | 'customPriorityUp' | 'customPriorityDown' | 'customProfile'> & { plan: P }): P {
+  const p = s.plan
+  if (p.kind === 'PPPOE') return { ...p, pppProfile: s.customProfile ?? p.pppProfile }
+  return { ...p, upload: s.customUpload ?? p.upload, download: s.customDownload ?? p.download, burst: s.customBurst ?? p.burst, priorityUp: s.customPriorityUp ?? p.priorityUp, priorityDown: s.customPriorityDown ?? p.priorityDown }
 }
 
 export function toSync(s: FullService): SyncService {
@@ -43,13 +50,14 @@ export function toSync(s: FullService): SyncService {
     password,
     customerStatus: s.customer.status,
     suspendList: s.router?.suspendList ?? 'morosos',
-    plan: s.plan,
+    customProfile: !!s.customProfile && s.plan.kind === 'PPPOE',
+    plan: effectivePlan(s),
   }
 }
 
 /** Huella de los datos que se comparan: si cambian en ISP Manager, la última comprobación deja de valer. */
 export function fingerprint(s: FullService) {
-  const p = s.plan
+  const p = effectivePlan(s)
   const data = [s.routerId, s.mode, s.ipAddress, s.pppoeUser, s.pppoePasswordEnc, s.customer.status === 'SUSPENDED', s.router?.suspendList, p.name, p.kind, p.upload, p.download, p.burst, p.priorityUp, p.priorityDown, p.pppProfile]
   return createHash('sha256').update(JSON.stringify(data)).digest('hex').slice(0, 32)
 }
@@ -72,7 +80,7 @@ export function currentState(s: FullService): { state: SyncState; detail: string
 
 export const describe = (c: Check) => c.error ?? ([...c.diffs, ...(c.stateDiff ? [c.stateDiff] : [])].join(' · ') || 'Coincide con el router')
 
-const errorText = (e: unknown, secret?: string | null) => {
+export const errorText = (e: unknown, secret?: string | null) => {
   if (!(e instanceof RouterOSError)) console.error('[sincronización]', e instanceof Error ? e.message : e)
   const text = e instanceof RouterOSError ? e.message : 'Error inesperado. El detalle quedó en el registro del servidor.'
   // Por si el router repitiera en su respuesta lo que se le envió.
@@ -83,9 +91,9 @@ export function tenantServices(tenantId: string, where: Prisma.ServiceWhereInput
   return prisma.service.findMany({ where: { tenantId, isActive: true, customer: { status: { not: 'CANCELLED' } }, ...where }, include, orderBy: [{ customer: { code: 'asc' } }] })
 }
 
-type User = { id: string; name: string; tenantId: string }
+export type User = { id: string; name: string; tenantId: string }
 
-async function save(s: FullService, r: { state: SyncState; detail: string; notes: string[] }, opts: { synced?: boolean } = {}) {
+export async function save(s: FullService, r: { state: SyncState; detail: string; notes: string[] }, opts: { synced?: boolean } = {}) {
   const now = new Date()
   const data = { tenantId: s.tenantId, state: r.state, detail: r.detail.slice(0, 1000), notes: r.notes.join('\n').slice(0, 1000) || null, fingerprint: fingerprint(s), checkedAt: now, ...(opts.synced ? { syncedAt: now } : {}) }
   await prisma.serviceSync.upsert({ where: { serviceId: s.id }, update: data, create: { serviceId: s.id, ...data } })
@@ -125,7 +133,7 @@ export async function checkRouter(user: User, routerId: string) {
 }
 
 /** Una sola sincronización a la vez por router y cliente, aunque haya varias pestañas o instancias. */
-async function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+export async function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const name = `mksync:${key}`
   const owner = randomUUID()
   const rows = await prisma.$queryRaw<Array<{ owner: string }>>`
@@ -184,7 +192,7 @@ export async function syncService(user: User, serviceId: string, opts: { applySt
 }
 
 /** Dos clientes con el mismo usuario o IP en el mismo router se pisarían: se rechaza en lugar de modificar al otro. */
-async function duplicateOf(s: FullService) {
+export async function duplicateOf(s: FullService) {
   const ppp = s.plan.kind === 'PPPOE'
   const twin = await prisma.service.findFirst({
     where: { tenantId: s.tenantId, routerId: s.routerId, id: { not: s.id }, isActive: true, customer: { status: { not: 'CANCELLED' } }, ...(ppp ? { pppoeUser: s.pppoeUser, plan: { kind: 'PPPOE' } } : { ipAddress: s.ipAddress, plan: { kind: 'SIMPLE_QUEUE' } }) },
@@ -205,6 +213,6 @@ export async function existsOnRouter(s: FullService) {
   }
 }
 
-async function log(user: User, d: { router: string; action: 'CHECK' | 'SYNC'; ok: boolean; detail: string; serviceId?: string; customer?: string }) {
+export async function log(user: User, d: { router: string; action: 'CHECK' | 'SYNC'; ok: boolean; detail: string; serviceId?: string; customer?: string }) {
   await prisma.mikrotikSyncLog.create({ data: { tenantId: user.tenantId, userName: user.name, ...d, detail: d.detail.slice(0, 1000) } })
 }

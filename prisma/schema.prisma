@@ -358,37 +358,46 @@ enum PlanCategory {
 
 /// Un servicio es un plan contratado por un cliente, opcionalmente asociado a un router.
 model Service {
-  id               String       @id @default(cuid())
-  customerId       String
-  planId           String
-  routerId         String?
-  mode             ClientMode   @default(PPPoE)
-  ipAddress        String?
-  macAddress       String?
-  pppoeUser        String?
+  id                 String       @id @default(cuid())
+  customerId         String
+  planId             String
+  routerId           String?
+  mode               ClientMode   @default(PPPoE)
+  ipAddress          String?
+  macAddress         String?
+  pppoeUser          String?
   /// Clave PPPoE cifrada con ENCRYPTION_KEY (para crear el usuario en el MikroTik).
-  pppoePasswordEnc String?
-  ipv6             String?
+  pppoePasswordEnc   String?
+  ipv6               String?
   /// Interfaz LAN del router por donde llega el cliente (referencia).
-  lanInterface     String?
+  lanInterface       String?
   /// WAN preferida para este cliente (referencia; vacío = automática).
-  wanInterface     String?
+  wanInterface       String?
   /// Descuento fijo mensual sobre el precio del plan.
-  discount         Decimal      @default(0) @db.Decimal(10, 2)
-  discountNote     String?
-  accessType       AccessType?
+  discount           Decimal      @default(0) @db.Decimal(10, 2)
+  discountNote       String?
+  accessType         AccessType?
+  // Parámetros propios del servicio (null = los del plan).
+  /// Simple Queue: velocidad, ráfaga y prioridad de este cliente.
+  customUpload       Int?
+  customDownload     Int?
+  customBurst        String?
+  customPriorityUp   Int?
+  customPriorityDown Int?
+  /// PPPoE: perfil del router que usa este cliente en lugar del de su plan.
+  customProfile      String?
   /// Antena: AP / sector al que se conecta.
-  accessPoint      String?
+  accessPoint        String?
   /// true = se configura también en el MikroTik; false = solo en el panel.
-  syncRouter       Boolean      @default(true)
-  isActive         Boolean      @default(true)
-  installedAt      DateTime     @default(now())
+  syncRouter         Boolean      @default(true)
+  isActive           Boolean      @default(true)
+  installedAt        DateTime     @default(now())
   /// Estado aplicado en el router (lo último que hizo el sistema).
-  networkState     NetworkState @default(ACTIVE)
-  networkStateAt   DateTime?
-  tenantId         String
-  createdAt        DateTime     @default(now())
-  updatedAt        DateTime     @updatedAt
+  networkState       NetworkState @default(ACTIVE)
+  networkStateAt     DateTime?
+  tenantId           String
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
 
   tenant         Tenant           @relation(fields: [tenantId], references: [id])
   customer       Customer         @relation(fields: [customerId], references: [id], onDelete: Cascade)

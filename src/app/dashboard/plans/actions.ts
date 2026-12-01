@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import type { PlanKind } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
+import { effectivePlan } from '@/lib/mikrotik/sync-service'
 import { requireActionUser } from '@/lib/session'
 import { audit } from '@/lib/audit'
 import { formToObject, money, requiredNumber, toActionError, type ActionState } from '@/lib/actions'
@@ -238,7 +239,8 @@ export async function syncPlan(_: ActionState, formData: FormData): Promise<Acti
               tally.skipped++
               continue
             }
-            const res = await setSecretProfile(conn, s.pppoeUser, profile)
+            // Con perfil propio no se le impone el del plan.
+            const res = await setSecretProfile(conn, s.pppoeUser, s.customProfile ?? profile)
             if (res === 'updated') tally.clients++
             else if (res === 'missing') tally.missing++
             else tally.unchanged++
@@ -250,7 +252,7 @@ export async function syncPlan(_: ActionState, formData: FormData): Promise<Acti
               continue
             }
             const name = `${s.customer.firstName} ${s.customer.lastName}`.replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 50) || `cliente-${s.customer.code}`
-            const res = await ensureClientQueue(conn, { name, ip: s.ipAddress }, plan)
+            const res = await ensureClientQueue(conn, { name, ip: s.ipAddress }, effectivePlan({ ...s, plan }))
             if (res === 'unchanged') tally.unchanged++
             else tally.clients++
           }

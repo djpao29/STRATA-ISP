@@ -6,6 +6,8 @@ import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { requireActionUser } from '@/lib/session'
 import { customerListHref } from '@/lib/customer-list'
+import { editService } from '@/lib/mikrotik/edit-service'
+import { BURST_FORMAT_HINT, parseBurst } from '@/lib/mikrotik/plans'
 import { audit } from '@/lib/audit'
 import { formToObject, optionalText, toActionError, type ActionState } from '@/lib/actions'
 import { createCustomerWithService } from '@/lib/onboarding'
@@ -280,6 +282,38 @@ export async function addService(customerId: string, _: ActionState, formData: F
     await audit({ tenantId: user.tenantId, userId: user.id, action: 'service.create', entity: 'Service', entityId: service.id, details: { customerId, planId: plan.id } })
     revalidatePath(`/dashboard/customers/${customerId}`)
     return { ok: true, message: 'Servicio agregado' }
+  } catch (error) {
+    return toActionError(error)
+  }
+}
+
+const optInt = (min: number, max: number) => z.coerce.number({ invalid_type_error: 'Debe ser un número' }).int('Número entero').min(min, `Mínimo ${min}`).max(max, `Máximo ${max}`).optional()
+
+const editSchema = serviceSchema.extend({
+  pppoePassword: z.string().max(100).optional(),
+  customUpload: optInt(1, 100_000),
+  customDownload: optInt(1, 100_000),
+  customBurst: z.string().max(60).refine((v) => parseBurst(v) !== null, BURST_FORMAT_HINT).optional(),
+  customPriorityUp: optInt(1, 8),
+  customPriorityDown: optInt(1, 8),
+  customProfile: z.string().max(100).optional(),
+  reconnect: z.literal('on').optional(),
+  adopt: z.literal('on').optional(),
+  panelOnly: z.literal('on').optional(),
+})
+
+/** Edita un servicio y aplica los cambios en el MikroTik. Si el router no los confirma, no se guarda nada (salvo que se pida). */
+export async function updateService(id: string, _: ActionState, formData: FormData): Promise<ActionState> {
+  try {
+    const user = await requireActionUser('customersWrite')
+    const { reconnect, adopt, panelOnly, pppoePassword, ...d } = editSchema.parse(formToObject(formData))
+    if ((d.customUpload === undefined) !== (d.customDownload === undefined)) {
+      throw new z.ZodError([{ code: 'custom', path: [d.customUpload === undefined ? 'customUpload' : 'customDownload'], message: 'Indica las dos velocidades o ninguna' }])
+    }
+    const r = await editService(user, id, { ...d, pppoePassword }, { reconnect: !!reconnect, adopt: !!adopt, panelOnly: !!panelOnly })
+    revalidatePath(`/dashboard/customers/${r.customerId}`)
+    revalidatePath('/dashboard/network/sync')
+    return { ok: true, message: r.message }
   } catch (error) {
     return toActionError(error)
   }

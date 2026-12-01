@@ -25,10 +25,11 @@ import { formatCurrency, formatDate, formatDay, formatDateTime, toNumber } from 
 import { CLIENT_MODE, CUSTOMER_STATUS, PAYMENT_METHOD } from '@/lib/labels'
 import { customerHref, customerListHref, readBack } from '@/lib/customer-list'
 import { cn } from '@/lib/utils'
-import { addService, changeZone, deleteCustomer, deleteService, setCustomerStatus, toggleService, updateCustomer } from '../actions'
+import { addService, changeZone, deleteCustomer, deleteService, setCustomerStatus, toggleService, updateCustomer, updateService } from '../actions'
 import { manageAction } from '../../zones/actions'
 import { RememberCustomer } from '../list-position'
 import { CustomerForm } from '../customer-form'
+import { EditServiceButton } from './edit-service'
 import { ServiceForm } from './service-form'
 import { EquipmentReminder } from '../../finance/equipment/reminder'
 import { ZoneSelectForm } from './zone-select-form'
@@ -307,7 +308,8 @@ async function ServicesSection({
           <tr key={s.id}>
             <td className="font-medium">{s.plan.name}</td>
             <td>
-              {s.plan.download}/{s.plan.upload} Mbps
+              {s.customDownload ?? s.plan.download}/{s.customUpload ?? s.plan.upload} Mbps
+              {(s.customDownload || s.customProfile) && <div className="text-xs text-amber-700">{s.customProfile ? `Perfil ${s.customProfile}` : 'Velocidad propia'}</div>}
             </td>
             <td>
               {formatCurrency(Math.max(0, Number(s.plan.price) - Number(s.discount)), currency)}
@@ -345,6 +347,30 @@ async function ServicesSection({
             <td className="space-x-1 text-right">
               {canWrite && (
                 <>
+                  <EditServiceButton
+                    action={updateService.bind(null, s.id)}
+                    service={{
+                      planId: s.planId,
+                      routerId: s.routerId,
+                      mode: s.mode,
+                      pppoeUser: s.pppoeUser,
+                      hasPassword: !!s.pppoePasswordEnc,
+                      ipAddress: s.ipAddress,
+                      macAddress: s.macAddress,
+                      customUpload: s.customUpload,
+                      customDownload: s.customDownload,
+                      customBurst: s.customBurst,
+                      customPriorityUp: s.customPriorityUp,
+                      customPriorityDown: s.customPriorityDown,
+                      customProfile: s.customProfile,
+                    }}
+                    plans={(plans.some((p) => p.id === s.planId) ? plans : [s.plan, ...plans]).map((p) => ({
+                      value: p.id,
+                      kind: p.kind,
+                      label: `${p.name} · ${p.kind === 'PPPOE' ? 'PPPoE' : 'Simple Queue'} · ${p.download}/${p.upload} Mbps · ${formatCurrency(p.price, currency)}`,
+                    }))}
+                    routers={routers.map((r) => ({ value: r.id, label: r.name }))}
+                  />
                   <ActionButton action={toggleService} fields={{ id: s.id }} variant="outline" size="sm">
                     {s.isActive ? 'Desactivar' : 'Activar'}
                   </ActionButton>

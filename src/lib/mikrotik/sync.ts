@@ -19,6 +19,8 @@ export type SyncService = {
   password: string | null
   customerStatus: CustomerStatus
   suspendList: string
+  /** El perfil es propio del servicio: debe existir ya en el router (no se crea). */
+  customProfile?: boolean
   plan: Pick<Plan, 'name' | 'kind' | 'upload' | 'download' | 'burst' | 'priorityUp' | 'priorityDown' | 'pppProfile'>
 }
 
@@ -122,7 +124,7 @@ export function compare(s: SyncService, snap: Snapshot): Check {
       if (toBool(row.disabled) !== suspended(s)) r.stateDiff = suspended(s) ? 'Está habilitado en el router y debería estar suspendido' : 'Está deshabilitado en el router y el cliente está activo'
     }
     if (!prof) r.diffs.push(`No existe el perfil «${profile}»`)
-    else if (s.plan.upload > 0 && s.plan.download > 0) {
+    else if (!s.customProfile && s.plan.upload > 0 && s.plan.download > 0) {
       const { upload, download } = parseRateLimit(prof['rate-limit'])
       if (upload !== s.plan.upload || download !== s.plan.download) {
         // El perfil es compartido: cambiarlo afectaría a otros clientes, así que solo se avisa.
@@ -139,7 +141,7 @@ export function compare(s: SyncService, snap: Snapshot): Check {
       r.exists = true
       if (queueHostIp(row.target) !== ip) return fail(`La cola «${row.name}» es de varias IP: no se modifica para no afectar a otros clientes`)
       for (const [k, v] of queueDiffs(s.plan, row)) r.diffs.push(`${QUEUE_LABEL[k]}: ${row[k] ?? 'sin definir'} en lugar de ${v}`)
-      if (toBool(row.disabled)) r.notes.push('La cola está desactivada en el router: no limita la velocidad')
+      if (toBool(row.disabled)) r.diffs.push('La cola está desactivada: no limita la velocidad')
     }
     const listed = snap.list.some((l) => l.list === s.suspendList && l.address === ip && !toBool(l.disabled))
     if (listed !== suspended(s)) r.stateDiff = suspended(s) ? `La IP no está en la lista «${s.suspendList}» y el cliente está suspendido` : `La IP está en la lista «${s.suspendList}» y el cliente está activo`
@@ -210,6 +212,7 @@ async function writePpp(conn: RouterConnection, s: SyncService, done: string[]) 
   const profile = profileOf(s.plan)
   const profiles = await rosGet<RosRecord[]>(conn, '/ppp/profile', ['name'], { name: profile })
   if (!profiles.some((p) => p.name === profile)) {
+    if (s.customProfile) throw new RouterOSError(`El perfil «${profile}» no existe en el router: elige uno que exista.`, 'bad_request')
     if (s.plan.upload < 1 || s.plan.download < 1) throw new RouterOSError(`El perfil «${profile}» no existe en el router y el plan no tiene velocidad para crearlo.`, 'bad_request')
     await ensurePppProfile(conn, profile, s.plan)
     done.push(`Perfil «${profile}» creado`)
@@ -251,9 +254,10 @@ async function writeQueue(conn: RouterConnection, s: SyncService, done: string[]
     return
   }
   const diffs = queueDiffs(s.plan, row)
-  if (diffs.length) {
-    await rosWrite(conn, 'PATCH', `/queue/simple/${row['.id']}`, Object.fromEntries(diffs))
-    done.push(`Cola «${row.name}» actualizada: ${diffs.map(([k]) => QUEUE_LABEL[k]).join(', ')}`)
+  const off = toBool(row.disabled)
+  if (diffs.length || off) {
+    await rosWrite(conn, 'PATCH', `/queue/simple/${row['.id']}`, { ...Object.fromEntries(diffs), ...(off ? { disabled: 'no' } : {}) })
+    done.push(`Cola «${row.name}» actualizada: ${[...diffs.map(([k]) => QUEUE_LABEL[k]), ...(off ? ['activada'] : [])].join(', ')}`)
   }
 }
 

@@ -49,7 +49,7 @@ export async function saveSyncData(_: ActionState, formData: FormData): Promise<
       .object({
         id: z.string(),
         routerId: z.string({ required_error: 'Elige el router' }),
-        pppoeUser: z.string().max(100).regex(/^\S+$/, 'Sin espacios').optional(),
+        pppoeUser: z.string().max(100).optional(),
         pppoePassword: z.string().max(100).optional(),
         ipAddress: z.string().regex(/^((25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(25[0-5]|2[0-4]\d|1?\d?\d)$/, 'IPv4 inválida').optional(),
       })
@@ -58,6 +58,7 @@ export async function saveSyncData(_: ActionState, formData: FormData): Promise<
     if (!s) throw new Error('El servicio no existe o está inactivo.')
     if (!(await prisma.router.count({ where: { id: d.routerId, tenantId: user.tenantId, type: 'MIKROTIK' } }))) throw new Error('El router elegido no existe o no es MikroTik.')
     const ppp = s.plan.kind === 'PPPOE'
+    if (d.pppoeUser && d.pppoeUser === s.pppoeUser?.trim()) d.pppoeUser = s.pppoeUser
     if (ppp && !d.pppoeUser) throw new z.ZodError([{ code: 'custom', path: ['pppoeUser'], message: 'Obligatorio' }])
     if (!ppp && !d.ipAddress) throw new z.ZodError([{ code: 'custom', path: ['ipAddress'], message: 'Obligatoria' }])
     const next = { routerId: d.routerId, pppoeUser: ppp ? d.pppoeUser! : s.pppoeUser, ipAddress: d.ipAddress ?? null, ...(ppp && d.pppoePassword ? { pppoePasswordEnc: encrypt(d.pppoePassword) } : {}) }
