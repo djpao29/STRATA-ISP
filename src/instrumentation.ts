@@ -4,6 +4,9 @@ export async function register() {
     // Falla pronto si el entorno está mal configurado.
     const { env } = await import('@/lib/env')
     env()
+    // Respaldos que quedaron a medias por un reinicio.
+    const { recoverBackups } = await import('@/lib/backup/service')
+    await recoverBackups().catch((e) => console.error('[respaldo] al arrancar', e))
     // Recolector de monitoreo de los MikroTik.
     const { startMonitoring } = await import('@/lib/monitoring/scheduler')
     startMonitoring()

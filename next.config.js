@@ -20,7 +20,7 @@ const nextConfig = {
     // Permite subir comprobantes de hasta 5 MB en los formularios.
     serverActions: { bodySizeLimit: '6mb' },
     // Librerías de red para OLT (SNMP y SSH) que no deben empaquetarse.
-    serverComponentsExternalPackages: ['net-snmp', 'ssh2'],
+    serverComponentsExternalPackages: ['net-snmp', 'ssh2', 'yazl', 'yauzl'],
   },
   async headers() {
     return [{ source: '/:path*', headers: securityHeaders }]

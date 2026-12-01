@@ -2,6 +2,8 @@ import { cookies } from 'next/headers'
 import { requireUser } from '@/lib/session'
 import { prisma } from '@/lib/prisma'
 import { AppShell } from '@/components/dashboard/app-shell'
+import Link from 'next/link'
+import { pauseInfo } from '@/lib/backup/pause'
 import { NoticeBanner } from '@/components/dashboard/notice-banner'
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
@@ -29,8 +31,19 @@ export default async function DashboardLayout({ children }: { children: React.Re
       return []
     })
 
+  const paused = await pauseInfo(user.tenantId)
+
   return (
     <AppShell appTheme={cookies().get('theme')?.value === 'dark' ? 'dark' : 'light'} sidebarTheme={cookies().get('sb-theme')?.value === 'light' ? 'light' : 'dark'} user={{ name: user.name, email: user.email, role: user.role, companyName: user.tenant.name }}>
+      {paused && (
+        <p className="mb-4 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 print:hidden">
+          <strong>Tareas automáticas en pausa.</strong> {paused.reason}. No se factura, corta, reconecta ni envía WhatsApp hasta que un administrador las reanude en{' '}
+          <Link href="/dashboard/settings/backup" className="underline">
+            Configuración › Backup y Restauración
+          </Link>
+          .
+        </p>
+      )}
       <NoticeBanner notices={notices} />
       {children}
     </AppShell>

@@ -7,6 +7,7 @@ import { processNetworkActions, runReconnections, runSuspensions } from '@/lib/z
 import { runPromises } from '@/lib/promises'
 import { processCampaigns } from '@/lib/notifications'
 import { pollDueOlts } from '@/lib/olt/service'
+import { pausedTenants } from '@/lib/backup/pause'
 
 /**
  * Tareas programadas del backend (no dependen de que alguien abra el panel):
@@ -74,7 +75,7 @@ async function tick(state: State) {
   try {
     if (!(await acquireLock())) return // otra instancia está ejecutando las tareas
     try {
-      const tenants = await prisma.tenant.findMany({ where: { isActive: true }, select: { id: true } })
+      const tenants = await prisma.tenant.findMany({ where: { isActive: true, id: { notIn: await pausedTenants() } }, select: { id: true } })
       for (const t of tenants) await runTenantJobs(t.id)
       await processNetworkActions({ limit: 50 })
       // Mensajes de WhatsApp que quedaron en cola o deben reintentarse.

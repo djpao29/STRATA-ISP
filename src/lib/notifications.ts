@@ -1,3 +1,4 @@
+import { pausedTenants } from '@/lib/backup/pause'
 import type { CustomerStatus, Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { sendTemplate } from '@/lib/whatsapp'
@@ -156,7 +157,7 @@ export async function createCampaign(input: {
  */
 export async function processCampaigns(opts: { campaignId?: string; limit?: number } = {}) {
   const pending = await prisma.notificationRecipient.findMany({
-    where: { status: 'PENDING', campaign: { status: 'SENDING', ...(opts.campaignId ? { id: opts.campaignId } : {}) } },
+    where: { status: 'PENDING', campaign: { tenantId: { notIn: await pausedTenants() }, status: 'SENDING', ...(opts.campaignId ? { id: opts.campaignId } : {}) } },
     include: { campaign: { select: { id: true, tenantId: true, template: true, language: true } } },
     orderBy: { id: 'asc' },
     take: opts.limit ?? 100,

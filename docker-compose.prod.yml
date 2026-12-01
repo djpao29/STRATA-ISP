@@ -42,9 +42,12 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-wispx}
     ports:
       - "127.0.0.1:3000:3000"
+    volumes:
+      - backups_data:/app/backups
     depends_on:
       migrate:
         condition: service_completed_successfully
 
 volumes:
+  backups_data:
   db_data:

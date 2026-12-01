@@ -10,6 +10,7 @@ import { formToObject, requiredNumber, toActionError, type ActionState } from '@
 import { validateRules } from '@/lib/zones/cycle'
 import { runTenantJobs } from '@/lib/jobs/scheduler'
 import { processNetworkActions } from '@/lib/zones/network'
+import { pauseInfo } from '@/lib/backup/pause'
 
 const day = requiredNumber((n) => n.int('Número entero').min(1, 'Entre 1 y 31').max(31, 'Entre 1 y 31'))
 const hour = requiredNumber((n) => n.int('Número entero').min(0, 'Entre 0 y 23').max(23, 'Entre 0 y 23'))
@@ -87,6 +88,7 @@ export async function updateZone(id: string, _: ActionState, formData: FormData)
 export async function runJobsNow(_: ActionState): Promise<ActionState> {
   try {
     const user = await requireActionUser('zonesWrite')
+    if (await pauseInfo(user.tenantId)) throw new Error('Las tareas automáticas están en pausa por una restauración. Reanúdalas en Configuración › Backup.')
     const { ok, summary } = await runTenantJobs(user.tenantId)
     const net = await processNetworkActions({ limit: 50 })
     await audit({ tenantId: user.tenantId, userId: user.id, action: 'zones.run_now', entity: 'Zone', details: { ok } })

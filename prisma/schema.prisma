@@ -1386,3 +1386,49 @@ model WireguardServer {
 
   @@map("wireguard_servers")
 }
+
+enum BackupKind {
+  MANUAL
+  PRE_RESTORE
+  UPLOADED
+  RESTORE
+}
+
+enum BackupStatus {
+  RUNNING
+  READY
+  FAILED
+}
+
+/// Historial de respaldos y restauraciones. Sin relación con la empresa: debe sobrevivir a una restauración.
+model BackupRecord {
+  id         String       @id @default(cuid())
+  tenantId   String
+  kind       BackupKind
+  status     BackupStatus @default(RUNNING)
+  /// Nombre del archivo en BACKUP_DIR (null: restauración, o archivo borrado).
+  file       String?
+  name       String
+  size       BigInt       @default(0)
+  rows       Int          @default(0)
+  sha256     String?
+  /// true: el archivo lleva contraseña y se puede abrir en otro servidor.
+  portable   Boolean      @default(false)
+  detail     String?
+  userName   String?
+  createdAt  DateTime     @default(now())
+  finishedAt DateTime?
+
+  @@index([tenantId, createdAt])
+  @@map("backup_records")
+}
+
+/// Estado del módulo de respaldos por empresa (no se respalda).
+model BackupState {
+  tenantId String   @id
+  /// Tras restaurar, cortes, facturación, mensajes y OLT quedan en pausa hasta que un administrador los reanude.
+  pausedAt DateTime
+  reason   String
+
+  @@map("backup_states")
+}

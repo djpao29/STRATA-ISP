@@ -1,4 +1,4 @@
-import { Building2, DownloadCloud, History, MessagesSquare, Server as ServerSection, ShieldCheck as Shield, UserCircle, UserCog } from 'lucide-react'
+import { Building2, DatabaseBackup, DownloadCloud, History, MessagesSquare, Server as ServerSection, ShieldCheck as Shield, UserCircle, UserCog } from 'lucide-react'
 import { PageHeader } from '@/components/app/page-header'
 import {
   BellIcon,
@@ -65,6 +65,7 @@ const SECTIONS: Array<{ title: string; icon: Tile['icon']; tiles: Tile[] }> = [
     icon: ServerSection,
     tiles: [
       { label: 'Monitoreo', href: '/dashboard/monitoring/settings', icon: MonitoringIcon, module: 'monitoringSettings' },
+      { label: 'Backup y Restauración', href: '/dashboard/settings/backup', icon: DatabaseBackup, module: 'settings' },
       { label: 'Log de Actividad', href: '/dashboard/settings/activity', icon: History, module: 'settings' },
       { label: 'Mi Perfil', href: '/dashboard/profile', icon: UserCircle, module: 'dashboard' },
     ],

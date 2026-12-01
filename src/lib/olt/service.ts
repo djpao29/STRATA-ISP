@@ -1,3 +1,4 @@
+import { pausedTenants } from '@/lib/backup/pause'
 import type { OLT, ONUStatus, PonEventKind } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { decrypt } from '@/lib/crypto'
@@ -208,7 +209,7 @@ export async function pollOlt(oltId: string) {
 
 /** Lee las OLT que toca según la frecuencia de cada empresa (lo llama el programador cada minuto). */
 export async function pollDueOlts() {
-  const olts = await prisma.oLT.findMany({ where: { pollEnabled: true, tenant: { isActive: true } }, select: { id: true, tenantId: true, lastPollAt: true } })
+  const olts = await prisma.oLT.findMany({ where: { pollEnabled: true, tenantId: { notIn: await pausedTenants() }, tenant: { isActive: true } }, select: { id: true, tenantId: true, lastPollAt: true } })
   const settings = new Map<string, number>()
   for (const o of olts) {
     if (!settings.has(o.tenantId)) settings.set(o.tenantId, (await getOltSettings(o.tenantId)).pollMinutes)

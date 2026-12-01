@@ -273,6 +273,14 @@ y espera a que la app esté sana. `.env.production` y el override viven solo en 
 WireGuard: `wispx-wg-sync` (timer de systemd, cada minuto) regenera `/etc/wireguard/wg0.conf` con
 `prisma/wg-sync.ts`.
 
+**Backup y Restauración** (Configuración › Backup y Restauración, solo administradores): exporta todos los datos
+de la empresa a un ZIP cifrado con contraseña, que se puede descargar e importar en otro servidor. Las credenciales
+se descifran dentro del ZIP cifrado y se recifran con la `ENCRYPTION_KEY` del destino. Antes de restaurar se crea
+otro respaldo; la restauración va en una sola transacción, se comprueba fila por fila y deja las tareas automáticas
+en pausa hasta reanudarlas. Los archivos viven en `BACKUP_DIR` (volumen `backups_data`). Tamaño máximo de subida:
+`BACKUP_MAX_MB` (2048); si hay un proxy delante, ajusta también su límite. El código, `.env` y las claves del
+servidor no van en el ZIP.
+
 **Copias de seguridad** (programarlas a diario, guardar fuera del servidor):
 ```bash
 docker compose -f docker-compose.prod.yml exec -T db pg_dump -U wispx wispx | gzip > backup-$(date +%F).sql.gz

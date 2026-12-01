@@ -1,3 +1,4 @@
+import { pausedTenants } from '@/lib/backup/pause'
 import type { NetworkAction, NetworkActionType } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { audit } from '@/lib/audit'
@@ -214,8 +215,9 @@ async function execute(action: NetworkAction) {
 
 /** Procesa la cola de acciones pendientes cuyo momento de reintento llegó. */
 export async function processNetworkActions(opts: { limit?: number; customerId?: string } = {}) {
+  // Recién restaurada una empresa, no se toca el router hasta que un administrador reanude las tareas.
   const due = await prisma.networkAction.findMany({
-    where: { status: 'PENDING', nextAttemptAt: { lte: new Date() }, ...(opts.customerId ? { customerId: opts.customerId } : {}) },
+    where: { tenantId: { notIn: await pausedTenants() }, status: 'PENDING', nextAttemptAt: { lte: new Date() }, ...(opts.customerId ? { customerId: opts.customerId } : {}) },
     orderBy: { createdAt: 'asc' },
     take: opts.limit ?? 20,
   })

@@ -27,6 +27,9 @@ ENV NODE_ENV=production \
 RUN groupadd --system app && useradd --system --gid app app
 COPY --from=builder --chown=app:app /app/.next/standalone ./
 COPY --from=builder --chown=app:app /app/.next/static ./.next/static
+# Respaldos: en producción es un volumen (docker-compose.prod.yml).
+RUN mkdir -p /app/backups && chown app:app /app/backups && chmod 700 /app/backups
+ENV BACKUP_DIR=/app/backups
 USER app
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
