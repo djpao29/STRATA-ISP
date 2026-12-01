@@ -2,8 +2,13 @@ import type { Prisma } from '@prisma/client'
 
 export type Tx = Prisma.TransactionClient
 
-/** Tablas propias del servidor: no son datos de la empresa y deben sobrevivir a una restauración. */
-export const EXCLUDED = ['_prisma_migrations', 'job_locks', 'backup_records', 'backup_states']
+/**
+ * Tablas propias del servidor: no son datos de la empresa y deben sobrevivir a una restauración.
+ * La sesión de WhatsApp (whatsapp_sessions y whatsapp_keys) no se exporta: el ZIP no lleva contraseña y quien lo
+ * tuviera podría usar el número; además, la misma sesión abierta en dos servidores rompe la vinculación. En otro
+ * servidor se vuelve a escanear el QR; conversaciones, plantillas, automatizaciones y ajustes sí se respaldan.
+ */
+export const EXCLUDED = ['_prisma_migrations', 'job_locks', 'backup_records', 'backup_states', 'whatsapp_sessions', 'whatsapp_keys']
 
 export type Table = {
   name: string
@@ -90,7 +95,7 @@ const MODULES: Record<string, string[]> = {
   Routers: ['routers', 'wireguard_servers'],
   OLT: ['olts', 'onus', 'onu_models', 'olt_speed_plans', 'nap_boxes', 'onu_discoveries', 'pon_events', 'olt_settings'],
   Soporte: ['tickets', 'ticket_comments'],
-  WhatsApp: ['whatsapp_configs', 'notification_campaigns', 'notification_recipients'],
+  WhatsApp: ['whatsapp_configs', 'notification_campaigns', 'notification_recipients', 'whatsapp_settings', 'whatsapp_templates', 'whatsapp_automations', 'whatsapp_conversations', 'whatsapp_messages', 'whatsapp_opt_outs', 'whatsapp_events'],
   Configuración: ['tenants', 'users', 'audit_logs'],
 }
 

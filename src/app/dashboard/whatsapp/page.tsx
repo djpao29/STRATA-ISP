@@ -1,53 +1,40 @@
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { PageHeader } from '@/components/app/page-header'
-import { StatusBadge } from '@/components/app/status-badge'
-import { prisma } from '@/lib/prisma'
+import { param, parsePage } from '@/components/app/list-controls'
 import { requireUser } from '@/lib/session'
-import { formatDateTime } from '@/lib/format'
-import { saveWhatsAppConfig, sendTestMessage } from './actions'
-import { TestMessageForm, WhatsAppConfigForm } from './forms'
+import { ensureDefaults } from '@/lib/wa/automations'
+import { TABS, type Tab } from './labels'
+import { HeaderControls, LiveAlerts, LiveProvider } from './live'
+import { TabNav } from './tab-nav'
+import { AutomationsTab, ConnectionTab, ConversationsTab, HistoryTab, QueueTab, SendTab, SettingsTab, StatsTab, StatusTab, TemplatesTab } from './tabs'
 
 export const metadata = { title: 'WhatsApp' }
+export const dynamic = 'force-dynamic'
 
-export default async function WhatsAppPage() {
+export default async function WhatsAppPage({ searchParams }: { searchParams: Record<string, string | string[] | undefined> }) {
   const user = await requireUser('whatsapp')
-  const config = await prisma.whatsAppConfig.findUnique({
-    where: { tenantId: user.tenantId },
-    select: { phoneNumberId: true, displayPhone: true, isActive: true, updatedAt: true },
-  })
+  await ensureDefaults(user.tenantId)
+  const tab = TABS.find(([k]) => k === param(searchParams.tab))?.[0] ?? ('conexion' as Tab)
+  const page = parsePage(searchParams.page)
 
   return (
-    <div className="max-w-3xl space-y-6">
-      <PageHeader title="WhatsApp" description="Conexión con WhatsApp Cloud API (Meta) para enviar mensajes a los clientes">
-        <StatusBadge value={config?.isActive ? 'ACTIVE' : 'INACTIVE'} />
-      </PageHeader>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Configuración</CardTitle>
-          <CardDescription>
-            {config ? `Última modificación: ${formatDateTime(config.updatedAt)}` : 'Todavía no está configurado.'}
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <WhatsAppConfigForm action={saveWhatsAppConfig} config={config} />
-        </CardContent>
-      </Card>
-
-      {config && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Probar envío</CardTitle>
-            <CardDescription>
-              Los mensajes que inicia la empresa deben usar una plantilla aprobada en Meta. La plantilla
-              &quot;hello_world&quot; viene aprobada en las cuentas nuevas y sirve para comprobar la conexión.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <TestMessageForm action={sendTestMessage} />
-          </CardContent>
-        </Card>
-      )}
-    </div>
+    <LiveProvider>
+      <div className="space-y-5">
+        <PageHeader title="WhatsApp" description="Conexión por código QR, conversaciones y avisos automáticos a tus clientes">
+          <HeaderControls />
+        </PageHeader>
+        <LiveAlerts />
+        <TabNav active={tab} />
+        {tab === 'conexion' && <ConnectionTab user={user} />}
+        {tab === 'estado' && <StatusTab user={user} />}
+        {tab === 'conversaciones' && <ConversationsTab user={user} id={param(searchParams.c)} />}
+        {tab === 'enviar' && <SendTab user={user} />}
+        {tab === 'automatizaciones' && <AutomationsTab user={user} />}
+        {tab === 'plantillas' && <TemplatesTab user={user} />}
+        {tab === 'intervalos' && <SettingsTab user={user} />}
+        {tab === 'cola' && <QueueTab user={user} page={page} />}
+        {tab === 'historial' && <HistoryTab user={user} page={page} q={param(searchParams.q)} status={param(searchParams.status)} />}
+        {tab === 'estadisticas' && <StatsTab user={user} />}
+      </div>
+    </LiveProvider>
   )
 }

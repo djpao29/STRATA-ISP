@@ -13,5 +13,8 @@ export async function register() {
     // Facturación por zonas, cortes y reconexiones automáticas.
     const { startJobs } = await import('@/lib/jobs/scheduler')
     startJobs()
+    // WhatsApp por QR: reconecta las sesiones vinculadas y procesa la cola de mensajes.
+    const { startWhatsApp } = await import('@/lib/wa/engine')
+    startWhatsApp()
   }
 }

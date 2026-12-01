@@ -20,7 +20,7 @@ permisos por rol.
 | Monitoreo MikroTik | Estado en tiempo real vía API REST de RouterOS 7: CPU (y por núcleo), RAM, almacenamiento, temperatura, voltaje, uptime, tráfico por interfaz (WAN, LAN, SFP/SFP+) en vivo e histórico, sesiones PPPoE, clientes conectados y desconectados, consumo por cliente (colas simples) y alertas configurables |
 | OLT | Ver sección «OLT (GPON)» |
 | Soporte | Tickets con prioridad, asignación, estados y comentarios |
-| WhatsApp | Configuración de WhatsApp Cloud API (Meta) y envío de prueba con plantilla |
+| WhatsApp | Conexión por código QR, conversaciones, envíos, automatizaciones, cola y protección del número. Ver sección «WhatsApp por QR». También la API oficial de Meta (opcional) para las campañas |
 | Reportes | Facturado vs. cobrado (12 meses), resumen por estados, mayores deudores, exportación CSV |
 | Configuración | Datos de la empresa, numeración, usuarios y roles, registro de auditoría |
 
@@ -89,6 +89,34 @@ router se hace desde el servidor; el navegador nunca recibe credenciales.
   WAN o SFP caídos. Límites e intervalos en **Monitoreo → Ajustes y alertas**. Se resuelven solas al
   normalizarse.
 - Con varias instancias de la app, deja el recolector activo solo en una: `MONITORING_ENABLED=false` en las demás.
+
+## WhatsApp por QR
+
+Todo está en **WhatsApp** (10 áreas). Usa [Baileys](https://github.com/WhiskeySockets/Baileys) (protocolo de WhatsApp Web por WebSocket): no necesita
+Chromium, funciona en la imagen `node:20-slim` y corre dentro del mismo servidor Next (proceso persistente). whatsapp-web.js se descartó
+porque exige un navegador completo por número (unos 300-500 MB de RAM y otra imagen).
+
+**No es una librería oficial:** WhatsApp puede restringir el número. Los intervalos, pausas y límites reducen el riesgo, no lo eliminan.
+
+- **Motor** (`src/lib/wa/engine.ts`): arranca con el servidor y revisa cada segundo lo que pide el panel. Un bloqueo por empresa en `job_locks`
+  (30 s, renovable) garantiza una sola conexión aunque haya varias instancias. Se reconecta solo, también tras reiniciar.
+  `WHATSAPP_ENABLED=true|false` lo activa o desactiva; si no está definida, sigue a `JOBS_ENABLED`.
+- **Versión de WhatsApp Web:** se consulta a web.whatsapp.com antes de conectar (WhatsApp rechaza con 405 la que trae la librería). El servidor
+  necesita salida a internet por 443.
+- **Sesión:** credenciales, claves y QR se guardan cifrados con `ENCRYPTION_KEY` en `whatsapp_sessions` y `whatsapp_keys`. **No se incluyen en el
+  respaldo**: el ZIP no lleva contraseña y la misma sesión en dos servidores rompe la vinculación. En otro servidor se escanea el QR de nuevo.
+  Conversaciones, plantillas, automatizaciones, ajustes y exclusiones sí se respaldan.
+- **Cola:** un mensaje a la vez, con intervalo aleatorio, pausas por tanda, horario, días y topes por hora y día. Solo a clientes propios; las
+  respuestas a quien escribió no esperan el horario. Antes de enviar se vuelve a comprobar que el aviso siga siendo cierto.
+- **Sin duplicados:** clave única por aviso, bloqueo del mismo texto al mismo número e identificador de WhatsApp fijado antes de enviar. Un envío
+  del que no se sabe si salió (corte o reinicio) queda como fallido y **no** se repite solo.
+- **Pausa automática:** por errores seguidos (configurable) o de inmediato si WhatsApp informa una restricción (463, 475, 403, 429).
+- **Tras restaurar un respaldo** no se envía nada; al reanudar, la cola restaurada se cancela y las automatizaciones quedan apagadas.
+- **Dos copias del sistema** (por ejemplo, local y servidor) con los mismos clientes: activa las automatizaciones solo en una.
+- No se guardan grupos, estados ni canales, y los archivos recibidos solo se anotan (se ven en el teléfono).
+
+Pruebas con base de datos (nunca sobre la real; el nombre debe contener «test»):
+`TEST_DATABASE_URL=postgresql://…/wispx_wa_test npm test`
 
 ## OLT (GPON)
 

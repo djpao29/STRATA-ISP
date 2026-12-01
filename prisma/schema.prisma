@@ -212,6 +212,13 @@ model Tenant {
   ponEvents             PonEvent[]
   oltSettings           OltSettings?
   wireguard             WireguardServer?
+  waSettings            WaSettings?
+  waTemplates           WaTemplate[]
+  waAutomations         WaAutomation[]
+  waConversations       WaConversation[]
+  waMessages            WaMessage[]
+  waOptOuts             WaOptOut[]
+  waEvents              WaEvent[]
 
   @@map("tenants")
 }
@@ -242,6 +249,7 @@ model User {
   notificationCampaigns NotificationCampaign[]
   screenNotices         ScreenNotice[]
   noticeDismissals      NoticeDismissal[]
+  waMessages            WaMessage[]
 
   @@index([tenantId])
   @@map("users")
@@ -292,6 +300,9 @@ model Customer {
   installations          Installation[]
   devices                CustomerDevice[]
   notificationRecipients NotificationRecipient[]
+  waConversations        WaConversation[]
+  waMessages             WaMessage[]
+  waOptOuts              WaOptOut[]
 
   @@unique([tenantId, cedula])
   @@unique([tenantId, code])
@@ -1431,4 +1442,268 @@ model BackupState {
   reason   String
 
   @@map("backup_states")
+}
+
+// ── WhatsApp por código QR ─────────────────────────────────────────────────
+
+enum WaStatus {
+  DISCONNECTED
+  WAITING_SCAN
+  CONNECTED
+  RECONNECTING
+  ERROR
+}
+
+enum WaAutomationKind {
+  PAYMENT_REMINDER
+  INVOICE_PENDING
+  PAYMENT_CONFIRMATION
+  DUE_NOTICE
+  SUSPENSION
+  REACTIVATION
+  MAINTENANCE
+  CUSTOM
+}
+
+enum WaMessageKind {
+  REPLY
+  MANUAL
+  BULK
+  AUTOMATION
+  /// Escrito desde el propio teléfono.
+  PHONE
+  INBOUND
+}
+
+enum WaMessageStatus {
+  QUEUED
+  SENDING
+  SENT
+  DELIVERED
+  READ
+  FAILED
+  CANCELLED
+  EXPIRED
+  RECEIVED
+}
+
+/// Sesión vinculada. Es del SERVIDOR, no de la empresa: no se exporta en el respaldo (una misma sesión en
+/// dos servidores rompe la vinculación). Sin llave foránea para que sobreviva a una restauración.
+model WaSession {
+  tenantId          String    @id
+  /// El usuario quiere estar conectado (se reconecta solo, también tras reiniciar).
+  wanted            Boolean   @default(false)
+  status            WaStatus  @default(DISCONNECTED)
+  /// Orden para el proceso que posee la conexión: "LOGOUT" o "RELINK".
+  command           String?
+  /// Credenciales de la sesión, cifradas con ENCRYPTION_KEY.
+  credsEnc          String?
+  /// Código QR vigente (permite vincular: también cifrado).
+  qrEnc             String?
+  qrAt              DateTime?
+  phone             String?
+  pushName          String?
+  waVersion         String?
+  lastError         String?
+  connectedAt       DateTime?
+  disconnectedAt    DateTime?
+  heartbeatAt       DateTime?
+  /// Aceptación de la advertencia previa a vincular.
+  riskAcceptedAt    DateTime?
+  riskAcceptedBy    String?
+  // Protección del número
+  paused            Boolean   @default(false)
+  pausedAt          DateTime?
+  pausedReason      String?
+  emergency         Boolean   @default(false)
+  emergencyAt       DateTime?
+  consecutiveErrors Int       @default(0)
+  // Ritmo de la cola
+  nextSendAt        DateTime?
+  lastSentAt        DateTime?
+  sentInBatch       Int       @default(0)
+  updatedAt         DateTime  @updatedAt
+
+  @@map("whatsapp_sessions")
+}
+
+/// Claves de cifrado de la sesión (protocolo Signal), cada una cifrada con ENCRYPTION_KEY.
+model WaKey {
+  tenantId String
+  type     String
+  keyId    String
+  valueEnc String
+
+  @@id([tenantId, type, keyId])
+  @@map("whatsapp_keys")
+}
+
+model WaSettings {
+  tenantId        String   @id
+  minDelaySec     Int      @default(20)
+  maxDelaySec     Int      @default(60)
+  randomDelay     Boolean  @default(true)
+  batchSize       Int      @default(20)
+  batchPauseMin   Int      @default(10)
+  /// Horario permitido, en minutos desde medianoche (hora de la empresa).
+  startMinute     Int      @default(480)
+  endMinute       Int      @default(1200)
+  /// Días permitidos: 0 domingo … 6 sábado.
+  days            Int[]    @default([1, 2, 3, 4, 5, 6])
+  maxPerHour      Int      @default(60)
+  maxPerDay       Int      @default(300)
+  replyDelaySec   Int      @default(3)
+  maxAttempts     Int      @default(3)
+  retryDelayMin   Int      @default(5)
+  autoPauseErrors Int      @default(5)
+  duplicateHours  Int      @default(24)
+  expireHours     Int      @default(48)
+  /// Palabras que, escritas por el cliente, lo excluyen de los envíos.
+  optOutKeywords  String   @default("BAJA,STOP,NO MOLESTAR,CANCELAR MENSAJES")
+  /// Guardar también conversaciones con números que no son clientes.
+  storeUnknown    Boolean  @default(true)
+  updatedAt       DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@map("whatsapp_settings")
+}
+
+model WaTemplate {
+  id        String   @id @default(cuid())
+  tenantId  String
+  name      String
+  body      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant      Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  automations WaAutomation[]
+
+  @@unique([tenantId, name])
+  @@map("whatsapp_templates")
+}
+
+model WaAutomation {
+  id         String           @id @default(cuid())
+  tenantId   String
+  kind       WaAutomationKind
+  name       String
+  templateId String
+  enabled    Boolean          @default(false)
+  /// Solo se avisa de lo ocurrido después de activarla (nunca de hechos antiguos).
+  enabledAt  DateTime?
+  /// Días antes del vencimiento, o cada cuántos días se repite.
+  days       Int              @default(0)
+  // Solo para CUSTOM: a quién y cuándo.
+  audience   Json?
+  monthDay   Int?
+  onDate     DateTime?
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  tenant   Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  template WaTemplate  @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  messages WaMessage[]
+
+  @@unique([tenantId, name])
+  @@map("whatsapp_automations")
+}
+
+model WaConversation {
+  id            String    @id @default(cuid())
+  tenantId      String
+  /// Teléfono internacional sin "+", o "lid:…" si WhatsApp oculta el número.
+  address       String
+  name          String?
+  customerId    String?
+  unread        Int       @default(0)
+  lastText      String?
+  lastAt        DateTime  @default(now())
+  lastInboundAt DateTime?
+  createdAt     DateTime  @default(now())
+
+  tenant   Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer Customer?   @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  messages WaMessage[]
+
+  @@unique([tenantId, address])
+  @@index([tenantId, lastAt])
+  @@map("whatsapp_conversations")
+}
+
+/// Mensajes enviados, recibidos y en cola (un mensaje en cola es uno con estado QUEUED).
+model WaMessage {
+  id             String          @id @default(cuid())
+  tenantId       String
+  conversationId String
+  customerId     String?
+  kind           WaMessageKind
+  status         WaMessageStatus
+  body           String
+  /// Identificador en WhatsApp. Se asigna antes de enviar y se conserva en los reintentos.
+  waId           String?
+  /// Impide encolar dos veces el mismo aviso.
+  dedupeKey      String?
+  automationId   String?
+  /// Factura o pago al que se refiere (se vuelve a comprobar justo antes de enviar).
+  refId          String?
+  scheduledAt    DateTime        @default(now())
+  expiresAt      DateTime?
+  attempts       Int             @default(0)
+  error          String?
+  createdById    String?
+  createdAt      DateTime        @default(now())
+  claimedAt      DateTime?
+  sentAt         DateTime?
+  deliveredAt    DateTime?
+  readAt         DateTime?
+  failedAt       DateTime?
+
+  tenant       Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversation WaConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  customer     Customer?      @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  automation   WaAutomation?  @relation(fields: [automationId], references: [id], onDelete: SetNull)
+  createdBy    User?          @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, waId])
+  @@unique([tenantId, dedupeKey])
+  @@index([tenantId, status, scheduledAt])
+  @@index([tenantId, createdAt])
+  @@index([conversationId, createdAt])
+  @@map("whatsapp_messages")
+}
+
+/// Clientes o números que no desean recibir mensajes.
+model WaOptOut {
+  id         String   @id @default(cuid())
+  tenantId   String
+  address    String
+  customerId String?
+  /// "MANUAL" o "KEYWORD" (lo pidió el cliente por WhatsApp).
+  source     String
+  reason     String?
+  createdAt  DateTime @default(now())
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, address])
+  @@map("whatsapp_opt_outs")
+}
+
+/// Registro de conexión, pausas y errores.
+model WaEvent {
+  id        String   @id @default(cuid())
+  tenantId  String
+  /// "info", "warn" o "error".
+  level     String
+  type      String
+  detail    String
+  createdAt DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, createdAt])
+  @@map("whatsapp_events")
 }
