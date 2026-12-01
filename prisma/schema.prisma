@@ -397,6 +397,7 @@ model Service {
   invoices       Invoice[]
   networkActions NetworkAction[]
   devices        CustomerDevice[]
+  sync           ServiceSync?
 
   @@index([tenantId])
   @@index([customerId])
@@ -1706,4 +1707,49 @@ model WaEvent {
 
   @@index([tenantId, createdAt])
   @@map("whatsapp_events")
+}
+
+// ── Sincronización con MikroTik ────────────────────────────────────────────
+
+enum SyncState {
+  SYNCED
+  PENDING
+  ERROR
+}
+
+/// Último resultado de comparar o sincronizar un servicio con su router (lo que el MikroTik confirmó).
+model ServiceSync {
+  serviceId   String    @id
+  tenantId    String
+  state       SyncState
+  detail      String
+  notes       String?
+  /// Huella de los datos comparados: si cambian en ISP Manager, el resultado deja de valer.
+  fingerprint String
+  checkedAt   DateTime
+  /// Última vez que una sincronización quedó confirmada por el router.
+  syncedAt    DateTime?
+
+  service Service @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, state])
+  @@map("service_syncs")
+}
+
+/// Historial de comprobaciones y sincronizaciones.
+model MikrotikSyncLog {
+  id        String   @id @default(cuid())
+  tenantId  String
+  serviceId String?
+  customer  String?
+  router    String
+  /// "CHECK" (solo lectura) o "SYNC".
+  action    String
+  ok        Boolean
+  detail    String
+  userName  String
+  createdAt DateTime @default(now())
+
+  @@index([tenantId, createdAt])
+  @@map("mikrotik_sync_logs")
 }

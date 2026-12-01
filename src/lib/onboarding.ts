@@ -233,7 +233,7 @@ export async function createCustomerWithService(input: NewCustomerInput) {
         network = { ok: false, message: 'No se configuró el MikroTik: el plan Simple Queue necesita la IP del cliente.' }
       }
     } catch (e) {
-      network = { ok: false, message: `No se pudo configurar ${router.name}: ${e instanceof Error ? e.message.replace(/\.+$/, '') : 'error desconocido'}. El cliente quedó guardado; usa «Sincronizar» en Planes cuando el router responda.` }
+      network = { ok: false, message: `No se pudo configurar ${router.name}: ${e instanceof Error ? e.message.replace(/\.+$/, '') : 'error desconocido'}. El cliente quedó guardado; usa Red › Sincronización MikroTik cuando el router responda.` }
     }
   }
 

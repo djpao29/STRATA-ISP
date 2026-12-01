@@ -45,6 +45,7 @@ const SECTIONS: Array<{ title: string; icon: Tile['icon']; tiles: Tile[] }> = [
       { label: 'Zonas', href: '/dashboard/zones', icon: ZoneIcon, module: 'zones' },
       { label: 'Planes', href: '/dashboard/plans', icon: PackageIcon, module: 'plans' },
       { label: 'Routers', href: '/dashboard/routers', icon: RouterIcon, module: 'routers' },
+      { label: 'Sincronización MikroTik', href: '/dashboard/network/sync', icon: RouterIcon, module: 'mikrotikSync' },
       { label: 'OLT', href: '/dashboard/olt/list', icon: OltIcon, module: 'olt' },
       { label: 'Planes de Velocidad OLT', href: '/dashboard/olt/speed-plans', icon: GaugeIcon, module: 'olt' },
       { label: 'VPN WireGuard', href: '/dashboard/routers#wireguard', icon: Shield, module: 'routers' },

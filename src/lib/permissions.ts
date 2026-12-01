@@ -19,6 +19,7 @@ export const MODULE_ROLES = {
   zonesWrite: ['ADMIN', 'MANAGER'],
   payments: ['ADMIN', 'MANAGER', 'BILLING'],
   network: ['ADMIN', 'MANAGER', 'TECHNICIAN'],
+  mikrotikSync: ['ADMIN', 'MANAGER'],
   routers: ['ADMIN', 'MANAGER', 'TECHNICIAN'],
   monitoring: ['ADMIN', 'MANAGER', 'TECHNICIAN'],
   monitoringSettings: ['ADMIN', 'MANAGER'],

@@ -14,6 +14,12 @@ import { toBool, type RosRecord } from './parse'
 
 export type ActionResult = { method: 'ppp_secret' | 'address_list'; detail: string }
 
+/** RouterOS puede aceptar una orden y no aplicarla: se vuelve a leer antes de darla por hecha. */
+async function confirmSecret(conn: RouterConnection, user: string, disabled: boolean) {
+  const s = await findSecret(conn, user)
+  if (toBool(s.disabled) !== disabled) throw new RouterOSError(`El router no confirmó que el usuario PPPoE "${user}" quedara ${disabled ? 'deshabilitado' : 'habilitado'}.`, 'protocol')
+}
+
 const COMMENT_PREFIX = 'wispx-corte'
 
 async function findSecret(conn: RouterConnection, user: string) {
@@ -35,17 +41,19 @@ export async function suspendPppoe(conn: RouterConnection, user: string): Promis
     await rosWrite(conn, 'DELETE', `/ppp/active/${s['.id']}`)
     closed++
   }
+  await confirmSecret(conn, user, true)
   return { method: 'ppp_secret', detail: `Usuario PPPoE ${user} deshabilitado${closed ? `, ${closed} sesión(es) cerrada(s)` : ''}` }
 }
 
 export async function reconnectPppoe(conn: RouterConnection, user: string): Promise<ActionResult> {
   const secret = await findSecret(conn, user)
   if (toBool(secret.disabled)) await rosWrite(conn, 'PATCH', `/ppp/secret/${secret['.id']}`, { disabled: 'no' })
+  await confirmSecret(conn, user, false)
   return { method: 'ppp_secret', detail: `Usuario PPPoE ${user} habilitado` }
 }
 
 async function listEntries(conn: RouterConnection, list: string, ip: string) {
-  const rows = await rosGet<RosRecord[]>(conn, '/ip/firewall/address-list', ['.id', 'list', 'address'], { list, address: ip })
+  const rows = await rosGet<RosRecord[]>(conn, '/ip/firewall/address-list', ['.id', 'list', 'address', 'disabled'], { list, address: ip })
   return rows.filter((r) => r.list === list && r.address === ip && r['.id'])
 }
 
@@ -54,12 +62,14 @@ export async function suspendIp(conn: RouterConnection, ip: string, list: string
   if (existing.length === 0) {
     await rosWrite(conn, 'PUT', '/ip/firewall/address-list', { list, address: ip, comment: `${COMMENT_PREFIX}: ${label}`.slice(0, 120) })
   }
+  if ((await listEntries(conn, list, ip)).every((e) => toBool(e.disabled))) throw new RouterOSError(`El router no confirmó la IP ${ip} en la lista "${list}" (o la entrada está desactivada).`, 'protocol')
   return { method: 'address_list', detail: `IP ${ip} agregada a la lista "${list}"` }
 }
 
 export async function reconnectIp(conn: RouterConnection, ip: string, list: string): Promise<ActionResult> {
   const existing = await listEntries(conn, list, ip)
   for (const e of existing) await rosWrite(conn, 'DELETE', `/ip/firewall/address-list/${e['.id']}`)
+  if ((await listEntries(conn, list, ip)).length) throw new RouterOSError(`El router no confirmó que la IP ${ip} saliera de la lista "${list}".`, 'protocol')
   return { method: 'address_list', detail: `IP ${ip} quitada de la lista "${list}"` }
 }
 

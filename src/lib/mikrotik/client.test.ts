@@ -111,7 +111,7 @@ describe('cliente REST de RouterOS', () => {
     await expect(rosWrite(conn, 'DELETE', '/ppp/secret/*1')).rejects.toThrow(/no permitida/)
     await expect(rosWrite(conn, 'PATCH', '/system/identity')).rejects.toThrow(/no permitida/)
     await expect(rosWrite(conn, 'PUT', '/ip/firewall/filter', { chain: 'forward' })).rejects.toThrow(/no permitida/)
-    await expect(rosWrite(conn, 'PATCH', '/ppp/secret/*1', { password: 'x' })).rejects.toThrow(/Campos no permitidos/)
+    await expect(rosWrite(conn, 'PATCH', '/ppp/secret/*1', { service: 'l2tp' })).rejects.toThrow(/Campos no permitidos/)
     await expect(rosWrite(conn, 'PATCH', '/ppp/secret/*1', { disabled: 'yes', service: 'any' })).rejects.toThrow(/Campos no permitidos/)
     await expect(rosWrite(conn, 'DELETE', '/ppp/profile/*1')).rejects.toThrow(/no permitida/)
     await expect(rosWrite(conn, 'DELETE', '/queue/simple/*1')).rejects.toThrow(/no permitida/)

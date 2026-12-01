@@ -90,7 +90,7 @@ const MODULES: Record<string, string[]> = {
   Planes: ['plans'],
   Zonas: ['zones'],
   Finanzas: ['invoices', 'payments', 'payment_accounts', 'payment_promises', 'equipment_charges', 'proformas', 'proforma_items', 'expenses', 'expense_categories'],
-  Red: ['network_actions', 'job_runs'],
+  Red: ['network_actions', 'job_runs', 'service_syncs', 'mikrotik_sync_logs'],
   Monitoreo: ['router_metrics', 'router_interfaces', 'interface_samples', 'monitor_alerts', 'monitoring_settings'],
   Routers: ['routers', 'wireguard_servers'],
   OLT: ['olts', 'onus', 'onu_models', 'olt_speed_plans', 'nap_boxes', 'onu_discoveries', 'pon_events', 'olt_settings'],

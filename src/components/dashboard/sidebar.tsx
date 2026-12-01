@@ -127,7 +127,14 @@ const menu: Item[] = [
       { title: 'Dashboard de cobros', href: '/dashboard/finance/collections', icon: TrendUpIcon, module: 'finance' },
     ],
   },
-  { title: 'Red', href: '/dashboard/network', icon: WifiIcon, module: 'network' },
+  {
+    title: 'Red',
+    icon: WifiIcon,
+    children: [
+      { title: 'Inventario', href: '/dashboard/network', icon: WifiIcon, module: 'network', exact: true },
+      { title: 'Sincronización MikroTik', href: '/dashboard/network/sync', icon: RouterIcon, module: 'mikrotikSync' },
+    ],
+  },
   { title: 'Monitoreo', href: '/dashboard/monitoring', icon: MonitoringIcon, module: 'monitoring' },
   { title: 'Routers', href: '/dashboard/routers', icon: SwitchIcon, module: 'routers' },
   {
