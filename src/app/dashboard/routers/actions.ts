@@ -13,6 +13,7 @@ import { connectionFor } from '@/lib/mikrotik/connection'
 import { getSystemInfo } from '@/lib/mikrotik/routeros'
 import { RouterOSError } from '@/lib/mikrotik/client'
 import { formatUptime } from '@/lib/monitoring/units'
+import { closeTunnelOf } from '@/lib/wg/tunnels'
 
 const fields = z.object({
   name: z.string({ required_error: 'Obligatorio' }).max(100),
@@ -71,6 +72,7 @@ export async function deleteRouter(_: ActionState, formData: FormData): Promise<
     const router = await prisma.router.findFirst({ where: { id, tenantId: user.tenantId }, include: { _count: { select: { services: true } } } })
     if (!router) throw new Error('El router no existe.')
     if (router._count.services > 0) throw new Error('Hay servicios asignados a este router. Reasígnalos antes de eliminarlo.')
+    await closeTunnelOf(id)
     await prisma.router.delete({ where: { id } })
     await audit({ tenantId: user.tenantId, userId: user.id, action: 'router.delete', entity: 'Router', entityId: id })
     revalidatePath('/dashboard/routers')

@@ -29,6 +29,7 @@
     "class-variance-authority": "^0.7.0",
     "clsx": "^2.0.0",
     "dotenv": "^16.3.1",
+    "jsqr": "1.4.0",
     "leaflet": "^1.9.4",
     "lucide-react": "^0.309.0",
     "net-snmp": "^3.29.3",

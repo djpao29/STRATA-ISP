@@ -1,5 +1,4 @@
 import Link from 'next/link'
-import { Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/app/page-header'
 import { DataTable } from '@/components/app/data-table'
@@ -14,6 +13,26 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { can } from '@/lib/permissions'
 import { regenerateRouterKeys, routerWireguardScript, saveWireguardServer, useTunnelAddress } from './wireguard-actions'
 import { WireguardScriptButton, WireguardServerForm } from './wireguard-ui'
+import { AddRouterMenu, ReplaceQrButton, RevokeButton } from './tunnel-ui'
+import { checkTunnelAction, regenerateKeysAction } from './qr-actions'
+import { formatBytes } from '@/lib/monitoring/units'
+import { HANDSHAKE_FRESH_SEC } from '@/lib/wg/tunnels'
+
+function ago(d: Date | null) {
+  if (!d) return 'nunca'
+  const s = Math.max(0, Math.round((Date.now() - d.getTime()) / 1000))
+  if (s < 60) return `hace ${s} s`
+  if (s < 3600) return `hace ${Math.round(s / 60)} min`
+  if (s < 86400) return `hace ${Math.round(s / 3600)} h`
+  return formatDateTime(d)
+}
+
+const TUNNEL_STATE = {
+  UP: ['Conectado', 'bg-green-100 text-green-800'],
+  DOWN: ['Sin conexión', 'bg-red-100 text-red-800'],
+  PENDING: ['Falta aprovisionar', 'bg-amber-100 text-amber-900'],
+  REVOKED: ['Revocado', 'bg-gray-200 text-gray-700'],
+} as const
 
 export const metadata = { title: 'Routers' }
 
@@ -37,16 +56,16 @@ export default async function RoutersPage() {
   })
   const wg = await prisma.wireguardServer.findUnique({ where: { tenantId: user.tenantId } })
   const isAdmin = can(user.role, 'settings')
+  const tunnels = await prisma.routerTunnel.findMany({
+    where: { tenantId: user.tenantId },
+    orderBy: { createdAt: 'asc' },
+    include: { router: { select: { id: true, name: true, identity: true, status: true, lastError: true, host: true } } },
+  })
 
   return (
     <div className="space-y-6">
       <PageHeader title="Routers" description="Equipos de borde donde se conectan los clientes. MikroTik: API REST de RouterOS 7">
-        <Button asChild>
-          <Link href="/dashboard/routers/new">
-            <Plus className="mr-2 h-4 w-4" />
-            Nuevo router
-          </Link>
-        </Button>
+        <AddRouterMenu canQr={isAdmin} />
       </PageHeader>
 
       <DataTable
@@ -61,6 +80,7 @@ export default async function RoutersPage() {
             <td>
               {r.host}:{r.port}
               {r.wgAddress && r.host === r.wgAddress && <div className="text-xs text-green-700">por el túnel</div>}
+              {tunnels.some((t) => t.routerId === r.id && t.status !== 'REVOKED') && <div className="text-xs text-green-700">por el túnel del QR</div>}
             </td>
             <td className="font-mono text-xs">
               {r.wgAddress ?? '—'}
@@ -86,7 +106,7 @@ export default async function RoutersPage() {
               <ActionButton action={testRouter} fields={{ id: r.id }} variant="outline" size="sm">
                 Probar conexión
               </ActionButton>
-              {r.type === 'MIKROTIK' && (
+              {r.type === 'MIKROTIK' && !tunnels.some((t) => t.routerId === r.id) && (
                 <WireguardScriptButton
                   routerId={r.id}
                   routerName={r.name}
@@ -116,6 +136,81 @@ export default async function RoutersPage() {
           </tr>
         ))}
       </DataTable>
+
+      {tunnels.length > 0 && (
+        <Card id="tuneles" className="scroll-mt-20">
+          <CardHeader>
+            <CardTitle>Routers por QR de WireGuard</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <p className="text-sm text-muted-foreground">
+              Este servidor es cliente del túnel de cada uno y llega a su API por él. El estado se lee del túnel real cada minuto; «Comprobar» lo
+              revisa ahora y prueba la API.
+            </p>
+            <DataTable headers={['Dispositivo', 'Dirección VPN', 'Endpoint', 'Estado', 'Último handshake', 'RX / TX', 'Registrado', '']} rowCount={tunnels.length}>
+              {tunnels.map((t) => {
+                const [label, color] = TUNNEL_STATE[t.status]
+                const stale = t.status === 'UP' && t.lastHandshakeAt && Date.now() - t.lastHandshakeAt.getTime() > HANDSHAKE_FRESH_SEC * 1000
+                return (
+                  <tr key={t.id}>
+                    <td>
+                      <div className="font-medium">{t.router.name}</div>
+                      {t.router.identity && <div className="text-xs text-muted-foreground">{t.router.identity}</div>}
+                      {t.routerPeerName && <div className="text-xs text-muted-foreground">peer {t.routerPeerName}{t.routerInterface ? ` · ${t.routerInterface}` : ''}</div>}
+                    </td>
+                    <td className="font-mono text-xs">
+                      <div>cliente {t.address}</div>
+                      <div>router {t.routerAddress}</div>
+                    </td>
+                    <td className="font-mono text-xs">
+                      {t.endpointHost}:{t.endpointPort}
+                      {t.currentEndpoint && <div className="text-muted-foreground">actual {t.currentEndpoint}</div>}
+                    </td>
+                    <td className="max-w-xs">
+                      <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${stale ? TUNNEL_STATE.DOWN[1] : color}`}>{stale ? TUNNEL_STATE.DOWN[0] : label}</span>
+                      {t.status !== 'REVOKED' && (
+                        <div className="mt-1 text-xs">
+                          API: <StatusBadge value={t.router.status} />
+                        </div>
+                      )}
+                      {t.lastError && t.status !== 'REVOKED' && <div className="mt-1 text-xs text-amber-800">{t.lastError}</div>}
+                    </td>
+                    <td className="whitespace-nowrap text-sm">{ago(t.lastHandshakeAt)}</td>
+                    <td className="whitespace-nowrap text-xs">
+                      ↓ {formatBytes(Number(t.rxBytes))}
+                      <br />↑ {formatBytes(Number(t.txBytes))}
+                    </td>
+                    <td className="whitespace-nowrap text-sm">{formatDateTime(t.createdAt)}</td>
+                    <td className="space-x-1 whitespace-nowrap text-right">
+                      {t.status !== 'REVOKED' && (
+                        <ActionButton action={checkTunnelAction} fields={{ id: t.routerId }} variant="outline" size="sm">
+                          Comprobar
+                        </ActionButton>
+                      )}
+                      {isAdmin && <ReplaceQrButton routerId={t.routerId} routerName={t.router.name} />}
+                      {isAdmin && t.status !== 'REVOKED' && !t.routerPeerDynamic && (
+                        <ActionButton
+                          action={regenerateKeysAction}
+                          fields={{ id: t.routerId }}
+                          variant="ghost"
+                          size="sm"
+                          className="text-xs"
+                          confirm={`¿Regenerar las claves del túnel de ${t.router.name}? Se crea un peer nuevo en el MikroTik por la API, se comprueba y solo entonces se deshabilita el anterior.`}
+                        >
+                          Regenerar claves
+                        </ActionButton>
+                      )}
+                      {isAdmin && (
+                        <RevokeButton routerId={t.routerId} routerName={t.router.name} apiOnline={t.router.status === 'ONLINE'} revoked={t.status === 'REVOKED'} />
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
+            </DataTable>
+          </CardContent>
+        </Card>
+      )}
 
       <Card id="wireguard" className="scroll-mt-20">
         <CardHeader>

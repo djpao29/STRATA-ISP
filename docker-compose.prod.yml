@@ -42,6 +42,9 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-wispx}
     ports:
       - "127.0.0.1:3000:3000"
+    # Túneles WireGuard de los routers registrados por QR: interfaces y rutas dentro del contenedor (no del servidor).
+    cap_add:
+      - NET_ADMIN
     volumes:
       - backups_data:/app/backups
     depends_on:

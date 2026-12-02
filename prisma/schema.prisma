@@ -219,6 +219,7 @@ model Tenant {
   waMessages            WaMessage[]
   waOptOuts             WaOptOut[]
   waEvents              WaEvent[]
+  routerTunnels         RouterTunnel[]
 
   @@map("tenants")
 }
@@ -530,6 +531,7 @@ model Router {
   interfaces     RouterInterface[]
   alerts         MonitorAlert[]
   networkActions NetworkAction[]
+  tunnel         RouterTunnel?
 
   @@unique([tenantId, name])
   @@map("routers")
@@ -1761,4 +1763,63 @@ model MikrotikSyncLog {
 
   @@index([tenantId, createdAt])
   @@map("mikrotik_sync_logs")
+}
+
+enum TunnelStatus {
+  /// Guardado, todavía sin handshake con el router.
+  PENDING
+  UP
+  DOWN
+  REVOKED
+}
+
+/// Router registrado con el QR de un peer WireGuard del MikroTik: el servidor del panel es el cliente del túnel
+/// y llega a la API del router por él. La app usa la dirección local 169.254.250.<slot>; el agente WireGuard
+/// del contenedor la traduce a `routerAddress` dentro del túnel.
+model RouterTunnel {
+  id                String       @id @default(cuid())
+  tenantId          String
+  routerId          String       @unique
+  /// Número del túnel en este servidor (interfaz wgqN). null cuando está revocado.
+  slot              Int?         @unique
+  /// Clave privada del cliente, cifrada con ENCRYPTION_KEY. Se borra al revocar.
+  privateKeyEnc     String?
+  /// Clave pública del cliente (la que el router tiene en su peer).
+  publicKey         String
+  /// Clave pública del router.
+  peerPublicKey     String
+  presharedKeyEnc   String?
+  /// IPv4 del cliente en el túnel (sin prefijo) y todas las direcciones del QR.
+  address           String
+  addresses         String
+  dns               String?
+  endpointHost      String
+  endpointPort      Int
+  /// AllowedIPs del QR (informativo: el servidor solo enruta hacia la IP del router).
+  allowedIPs        String?
+  keepalive         Int?
+  listenPort        Int?
+  /// IP del router dentro del túnel (donde escucha su API).
+  routerAddress     String
+  status            TunnelStatus @default(PENDING)
+  lastHandshakeAt   DateTime?
+  rxBytes           BigInt       @default(0)
+  txBytes           BigInt       @default(0)
+  currentEndpoint   String?
+  lastCheckedAt     DateTime?
+  lastError         String?
+  /// Peer del router que corresponde a esta clave (leído por la API).
+  routerPeerName    String?
+  routerInterface   String?
+  routerPeerDynamic Boolean?
+  revokedAt         DateTime?
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  router Router @relation(fields: [routerId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, peerPublicKey])
+  @@index([publicKey])
+  @@map("router_tunnels")
 }

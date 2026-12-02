@@ -15,6 +15,11 @@ const EMPTY: ActionState = {}
 
 const FieldErrors = createContext<ActionState['fieldErrors']>(undefined)
 
+/** Para formularios propios que no usan ActionForm pero quieren los errores por campo. */
+export function FieldErrorsProvider({ errors, children }: { errors: ActionState['fieldErrors']; children: React.ReactNode }) {
+  return <FieldErrors.Provider value={errors}>{children}</FieldErrors.Provider>
+}
+
 export function useFieldError(name: string) {
   return useContext(FieldErrors)?.[name]?.[0]
 }

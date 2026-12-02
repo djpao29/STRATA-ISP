@@ -239,6 +239,10 @@ const WRITE_RULES: Array<{ method: 'PUT' | 'PATCH' | 'DELETE'; path: RegExp; fie
   // Agregar / quitar la IP del cliente de la lista de cortes.
   { method: 'PUT', path: /^\/ip\/firewall\/address-list$/, fields: ['list', 'address', 'comment'] },
   { method: 'DELETE', path: new RegExp(`^/ip/firewall/address-list/${ID}$`) },
+  // Túnel WireGuard del panel (registro por QR): peer nuevo al regenerar claves; deshabilitar el anterior o al revocar.
+  { method: 'PUT', path: /^\/interface\/wireguard\/peers$/, fields: ['interface', 'public-key', 'allowed-address', 'comment'] },
+  { method: 'PATCH', path: new RegExp(`^/interface/wireguard/peers/${ID}$`), fields: ['disabled'] },
+  { method: 'PATCH', path: new RegExp(`^/ip/cloud/back-to-home-users/${ID}$`), fields: ['disabled'] },
 ]
 
 export async function rosWrite<T = unknown>(

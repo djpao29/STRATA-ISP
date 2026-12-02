@@ -25,14 +25,17 @@ ENV NODE_ENV=production \
     PORT=3000 \
     HOSTNAME=0.0.0.0
 RUN groupadd --system app && useradd --system --gid app app
+# Túneles WireGuard de los routers registrados por QR (los maneja docker/wg-agent.cjs, que necesita NET_ADMIN).
+RUN apt-get update && apt-get install -y --no-install-recommends wireguard-tools iproute2 iptables   && rm -rf /var/lib/apt/lists/*
 COPY --from=builder --chown=app:app /app/.next/standalone ./
 COPY --from=builder --chown=app:app /app/.next/static ./.next/static
 # Respaldos: en producción es un volumen (docker-compose.prod.yml).
 RUN mkdir -p /app/backups && chown app:app /app/backups && chmod 700 /app/backups
 ENV BACKUP_DIR=/app/backups
-USER app
+COPY --chown=root:root docker/launcher.cjs docker/wg-agent.cjs ./docker/
+# Arranca como root solo el agente WireGuard; el servidor de Next corre con el usuario «app» (lo hace launcher.cjs).
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 # --openssl-legacy-provider: muchas OLT usan SNMP v3 con cifrado DES, que OpenSSL 3 deshabilita por defecto.
-CMD ["node", "--openssl-legacy-provider", "server.js"]
+CMD ["node", "docker/launcher.cjs"]
