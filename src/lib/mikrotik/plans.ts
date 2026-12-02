@@ -61,6 +61,7 @@ export async function getPppProfiles(conn: RouterConnection) {
 function shortRate(value: string): string {
   const bps = parseRate(value)
   if (bps == null) return value
+  if (bps === 0) return '0'
   if (bps % 1e6 === 0) return `${bps / 1e6}M`
   if (bps % 1e3 === 0) return `${bps / 1e3}k`
   return String(bps)
@@ -113,7 +114,30 @@ export function queueHostIp(target: string | undefined): string | null {
   return m[1]
 }
 
-export type QueueClient = { queue: string; ip: string; comment: string | null; disabled: boolean; speed: SpeedKey }
+/** speed null: la cola no limita la velocidad (max-limit 0/0); el plan lo elige el usuario al importar. */
+export type QueueClient = { queue: string; ip: string; comment: string | null; disabled: boolean; speed: SpeedKey | null; maxLimit: string }
+
+/**
+ * Muchos ISP guardan datos de cobro al final del nombre de la cola, por ejemplo
+ * «Juan Pérez [+15+:/1000 ://15-YA PAGO-SEPTIEMBRE-…]»: día de corte, monto y último pago.
+ * Separa el nombre del cliente de ese código.
+ */
+export function parseQueueTag(raw: string) {
+  const m = /^(.*?)\s+(-?\[.*)$/.exec(raw.trim())
+  const name = (m ? m[1] : raw).replace(/[\s_-]+$/, '').trim() || raw.trim()
+  const tag = m ? m[2].trim() : null
+  const day = tag ? /\[\+(\d{1,2})\+/.exec(tag)?.[1] ?? /\/(\d{1,2}):\//.exec(tag)?.[1] ?? null : null
+  const amount = tag ? /:\/(\d{2,7})\s*:\/\//.exec(tag)?.[1] ?? null : null
+  const paid = tag ? /YA PAGO-(?:\d{1,2}-)?([A-Za-zÁÉÍÓÚáéíóú]+)/i.exec(tag)?.[1] ?? null : null
+  const dayNum = day ? Number(day) : null
+  return {
+    name,
+    tag,
+    day: dayNum && dayNum >= 1 && dayNum <= 31 ? dayNum : null,
+    amount: amount ? Number(amount) : null,
+    lastPaid: paid ? paid.toLowerCase() : null,
+  }
+}
 
 /** Clientes de las colas simples: colas de un solo equipo (IP /32) con velocidad. */
 export function queueClients(rows: QueueRow[]) {
@@ -121,13 +145,15 @@ export function queueClients(rows: QueueRow[]) {
   const clients: QueueClient[] = []
   let ignored = 0
   for (const r of rows) {
-    const speed = queueSpeed(r, parents)
     const ip = queueHostIp(r.target)
-    if (!speed || !ip) {
+    // Dinámicas (PPPoE/hotspot), colas de grupo y colas de una red o varias IPs no son de un cliente.
+    if (!ip || r.dynamic === 'true' || (r.name && parents.has(r.name))) {
       ignored++
       continue
     }
-    clients.push({ queue: r.name || ip, ip, comment: r.comment || null, disabled: r.disabled === 'true', speed })
+    // Sin límite (0/0) también es un cliente: se importa con el plan que elija el usuario.
+    const speed = queueSpeed(r, parents)
+    clients.push({ queue: r.name || ip, ip, comment: r.comment || null, disabled: r.disabled === 'true', speed, maxLimit: shortPair(r['max-limit'] || '0/0') })
   }
   return { clients, ignored }
 }

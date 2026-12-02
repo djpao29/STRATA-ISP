@@ -12,6 +12,7 @@ import {
   getPppSecrets,
   getSimpleQueues,
   groupQueueSpeeds,
+  parseQueueTag,
   pppClientName,
   pppClients,
   queueClients,
@@ -41,10 +42,29 @@ export type ImportRow = {
   disabled: boolean
   /** Cliente que ya tiene esta IP o este usuario PPPoE en el sistema (no se importa). */
   existing: string | null
+  /** La cola no limita la velocidad (0/0): el plan lo elige el usuario al importar. */
+  needsPlan: boolean
+  /** Datos de cobro leídos del nombre de la cola, si los tiene (día de corte, monto, último mes pagado). */
+  day: number | null
+  amount: number | null
+  lastPaid: string | null
 }
 
 export type ImportPreview =
-  | { ok: true; router: string; total: number; ignored: number; rows: ImportRow[]; newCount: number; newPlans: number; noPassword: number }
+  | {
+      ok: true
+      router: string
+      total: number
+      ignored: number
+      /** Colas con una IP que ya usa otra cola del router (se toma la primera). */
+      duplicates: number
+      rows: ImportRow[]
+      newCount: number
+      newPlans: number
+      noPassword: number
+      /** Planes Simple Queue para asignar a las colas sin velocidad. */
+      plans: Array<{ id: string; name: string }>
+    }
   | { ok: false; error: string }
 
 const errorText = (e: unknown) => (e instanceof RouterOSError || e instanceof Error ? e.message : 'Error desconocido')
@@ -63,6 +83,9 @@ async function loadRouter(tenantId: string, routerId: string) {
   const settings = await getMonitoringSettings(tenantId)
   return { router, conn: connectionFor(router, settings.requestTimeoutSec) }
 }
+
+/** Clave de las colas sin velocidad: su plan lo elige el usuario. */
+const NO_SPEED = 'sin-velocidad'
 
 const fullName = (c: { firstName: string; lastName: string }) => `${c.firstName} ${c.lastName}`.trim()
 
@@ -100,6 +123,7 @@ async function readQueues(tenantId: string, router: Router, rows: Awaited<Return
   const { clients, ignored } = queueClients(rows)
   const seen = new Set<string>()
   const list = clients.filter((c) => (seen.has(c.ip) ? false : (seen.add(c.ip), true)))
+  const duplicates = clients.length - list.length
   const { byIp } = await taken(tenantId, list.map((c) => c.ip), [])
   const plans = await prisma.plan.findMany({
     where: { tenantId, kind: 'SIMPLE_QUEUE' },
@@ -107,36 +131,48 @@ async function readQueues(tenantId: string, router: Router, rows: Awaited<Return
   })
   const planByKey = new Map(plans.map((p) => [speedKey({ ...p, burst: p.burst || null }), p.name]))
   const candidates: Candidate[] = list.map((c) => {
-    const name = splitQueueName(c.queue)
+    const tag = parseQueueTag(c.queue)
+    const name = splitQueueName(tag.name)
     return {
       row: {
         key: c.ip,
         source: c.queue,
         ip: c.ip,
         ...name,
-        speed: speedPlanName(c.speed),
-        plan: planByKey.get(speedKey(c.speed)) ?? null,
+        speed: c.speed ? speedPlanName(c.speed) : c.maxLimit === '0/0' ? 'Sin límite (0/0)' : `${c.maxLimit} (menos de 1 Mbps)`,
+        plan: c.speed ? planByKey.get(speedKey(c.speed)) ?? null : null,
         disabled: c.disabled,
         existing: byIp.get(c.ip) ?? null,
+        needsPlan: !c.speed,
+        day: tag.day,
+        amount: tag.amount,
+        lastPaid: tag.lastPaid,
       },
       customer: {
         ...name,
         phone: '',
-        notes: [`Importado de la cola «${c.queue}» de ${router.name}.`, c.comment].filter(Boolean).join(' '),
+        notes: [
+          `Importado de la cola «${tag.name}» de ${router.name}.`,
+          tag.tag ? `Código en la cola: ${tag.tag}` : '',
+          !c.speed ? `En el router la cola no limita la velocidad (${c.maxLimit}).` : '',
+          c.comment,
+        ]
+          .filter(Boolean)
+          .join(' '),
         status: 'ACTIVE',
         suspendExempt: false,
       },
       service: { mode: 'STATIC_IP', ipAddress: c.ip, discount: 0, syncRouter: false },
-      planKey: speedKey(c.speed),
+      planKey: c.speed ? speedKey(c.speed) : NO_SPEED,
     }
   })
   const ensurePlans = async (picked: Candidate[]) => {
-    const keys = new Set(picked.map((c) => c.planKey))
+    const keys = new Set(picked.map((c) => c.planKey).filter((k) => k !== NO_SPEED))
     const speeds = groupQueueSpeeds(rows).speeds.filter((s) => keys.has(speedKey(s)))
     const r = await ensureSpeedPlans(tenantId, router.name, speeds)
     return { ids: r.byKey, created: r.created }
   }
-  return { router, total: rows.length, ignored: ignored + (clients.length - list.length), candidates, ensurePlans, noPassword: 0 }
+  return { router, total: rows.length, ignored, duplicates, candidates, ensurePlans, noPassword: 0 }
 }
 
 async function readPpp(
@@ -164,6 +200,10 @@ async function readPpp(
         plan: plans.get(c.profile.toLowerCase())?.name ?? null,
         disabled: c.disabled,
         existing: byUser.get(c.user.toLowerCase()) ?? (c.ip ? byIp.get(c.ip) : undefined) ?? null,
+        needsPlan: false,
+        day: null,
+        amount: null,
+        lastPaid: null,
       },
       customer: {
         ...name,
@@ -183,7 +223,7 @@ async function readPpp(
     return ensurePppPlans(tenantId, router.name, profiles, wanted)
   }
   const noPassword = clients.filter((c) => !c.password).length
-  return { router, total: rows.length, ignored, candidates, ensurePlans, noPassword }
+  return { router, total: rows.length, ignored, duplicates: 0, candidates, ensurePlans, noPassword }
 }
 
 /** Vista previa: qué clientes se crearían y con qué plan. Solo lee. */
@@ -193,8 +233,12 @@ export async function previewRouterCustomers(routerId: string, kind: ImportKind)
     const r = await readCandidates(user.tenantId, routerId, kind)
     const rows = r.candidates.map((c) => c.row)
     const fresh = r.candidates.filter((c) => !c.row.existing)
-    const newPlans = new Set(fresh.filter((c) => !c.row.plan).map((c) => c.planKey)).size
-    return { ok: true, router: r.router.name, total: r.total, ignored: r.ignored, rows, newCount: fresh.length, newPlans, noPassword: r.noPassword }
+    const newPlans = new Set(fresh.filter((c) => !c.row.plan && !c.row.needsPlan).map((c) => c.planKey)).size
+    const plans =
+      kind === 'PPPOE'
+        ? []
+        : await prisma.plan.findMany({ where: { tenantId: user.tenantId, kind: 'SIMPLE_QUEUE' }, orderBy: { name: 'asc' }, select: { id: true, name: true } })
+    return { ok: true, router: r.router.name, total: r.total, ignored: r.ignored, duplicates: r.duplicates, rows, newCount: fresh.length, newPlans, noPassword: r.noPassword, plans }
   } catch (e) {
     return { ok: false, error: errorText(e) }
   }
@@ -207,16 +251,35 @@ export type ImportResult = { ok: true; message: string; errors: string[] } | { o
  * velocidad o el perfil, router, IP o usuario PPPoE). No escribe nada en el MikroTik: ya existe ahí.
  * Sin factura de instalación.
  */
-export async function importRouterCustomers(routerId: string, kind: ImportKind, zoneId: string): Promise<ImportResult> {
+export async function importRouterCustomers(
+  routerId: string,
+  kind: ImportKind,
+  zoneId: string,
+  /** Claves (IP o usuario PPPoE) de los clientes elegidos en la vista previa. */
+  keys: string[],
+  /** Plan para las colas que no limitan la velocidad. */
+  fallbackPlanId?: string
+): Promise<ImportResult> {
   try {
     const user = await requireActionUser('customers')
     const zone = await prisma.zone.findFirst({ where: { id: zoneId, tenantId: user.tenantId } })
     if (!zone) throw new Error('Elige la zona de los clientes.')
+    if (!Array.isArray(keys) || keys.length === 0) throw new Error('Selecciona al menos un cliente.')
+    if (keys.length > MAX_PER_RUN) throw new Error(`Selecciona como máximo ${MAX_PER_RUN} clientes por importación.`)
+    const wanted = new Set(keys.map(String))
+    // Se vuelve a leer el router: se importa lo que hay ahora, no lo que había al abrir la vista previa.
     const r = await readCandidates(user.tenantId, routerId, kind)
-    const pending = r.candidates.filter((c) => !c.row.existing)
-    if (pending.length === 0) return { ok: true, message: 'No hay clientes nuevos: todos ya están en el sistema.', errors: [] }
-    const batch = pending.slice(0, MAX_PER_RUN)
+    const batch = r.candidates.filter((c) => !c.row.existing && wanted.has(c.row.key))
+    if (batch.length === 0) return { ok: true, message: 'Ninguno de los seleccionados es nuevo: ya están en el sistema o ya no están en el router.', errors: [] }
+    let fallback: { id: string; name: string } | null = null
+    if (batch.some((c) => c.row.needsPlan)) {
+      fallback = fallbackPlanId
+        ? await prisma.plan.findFirst({ where: { id: fallbackPlanId, tenantId: user.tenantId, kind: 'SIMPLE_QUEUE' }, select: { id: true, name: true } })
+        : null
+      if (!fallback) throw new Error('Elige el plan para los clientes cuya cola no tiene velocidad (0/0).')
+    }
     const plans = await r.ensurePlans(batch)
+    if (fallback) plans.ids.set(NO_SPEED, fallback.id)
 
     let created = 0
     const errors: string[] = []
@@ -242,19 +305,25 @@ export async function importRouterCustomers(routerId: string, kind: ImportKind, 
       action: 'customer.import',
       entity: 'Router',
       entityId: r.router.id,
-      details: { source: kind === 'PPPOE' ? '/ppp/secret' : '/queue/simple', zone: zone.name, created, plansCreated: plans.created, errors: errors.length },
+      details: {
+        source: kind === 'PPPOE' ? '/ppp/secret' : '/queue/simple',
+        zone: zone.name,
+        selected: keys.length,
+        created,
+        plansCreated: plans.created,
+        fallbackPlan: fallback?.name ?? null,
+        errors: errors.length,
+      },
     })
     revalidatePath('/dashboard/plans')
     revalidatePath('/dashboard/customers')
     revalidatePath('/dashboard/settings')
-    const left = pending.length - batch.length
     return {
       ok: true,
       message:
         `${created} cliente(s) importado(s) de ${r.router.name} a la zona ${zone.name}` +
         (plans.created ? `; ${plans.created} plan(es) nuevo(s) con precio $0, ponles precio` : '') +
         (errors.length ? `; ${errors.length} con error` : '') +
-        (left > 0 ? `. Quedan ${left}: vuelve a importar para seguir` : '') +
         '.',
       errors: errors.slice(0, 20),
     }

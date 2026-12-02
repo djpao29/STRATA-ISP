@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { groupQueueSpeeds, parseBurst, parseRate, parseRateLimit, pppClientName, pppClients, queueClients, queueHostIp, rateLimitFor, speedPlanName, splitQueueName } from './plans'
+import { groupQueueSpeeds, parseBurst, parseQueueTag, parseRate, parseRateLimit, pppClientName, pppClients, queueClients, queueHostIp, rateLimitFor, speedPlanName, splitQueueName } from './plans'
 
 describe('importar planes desde colas simples', () => {
   it('agrupa las colas de clientes por velocidad', () => {
@@ -35,6 +35,40 @@ describe('importar planes desde colas simples', () => {
       ['Ana', '10.0.0.3', null, true],
     ])
     expect(queueHostIp('300.1.1.1')).toBeNull()
+  })
+
+  it('las colas sin límite (0/0) también son clientes, sin velocidad', () => {
+    const { clients, ignored } = queueClients([
+      { name: 'Luis Gómez', target: '192.168.6.23/32', 'max-limit': '0/0' },
+      { name: 'Lenta', target: '192.168.6.24/32', 'max-limit': '200k/200k' },
+      { name: 'Grupo', target: '192.168.6.0/24', 'max-limit': '0/0' },
+      { name: 'Hija', target: '192.168.6.30/32', parent: 'Padre', 'max-limit': '5M/5M' },
+      { name: 'Padre', target: '192.168.6.31/32', 'max-limit': '0/0' },
+    ])
+    expect(ignored).toBe(2) // la red y la cola padre
+    expect(clients.map((c) => [c.queue, c.ip, c.speed === null, c.maxLimit])).toEqual([
+      ['Luis Gómez', '192.168.6.23', true, '0/0'],
+      ['Lenta', '192.168.6.24', true, '200k/200k'],
+      ['Hija', '192.168.6.30', false, '5M/5M'],
+    ])
+  })
+
+  it('separa el nombre del código de cobro de la cola', () => {
+    expect(parseQueueTag('Juan Pérez  [+15+:/[+[--[-/[/15:/1000://15-YA PAGO-octubre--]')).toEqual({
+      name: 'Juan Pérez',
+      tag: '[+15+:/[+[--[-/[/15:/1000://15-YA PAGO-octubre--]',
+      day: 15,
+      amount: 1000,
+      lastPaid: 'octubre',
+    })
+    expect(parseQueueTag('Ana Ruiz -[+30+:/1000 ://30-YA PAGO-SEPTIEMBRE-1000[-YA PAGO-30-SEPTIEMBRE-]')).toMatchObject({
+      name: 'Ana Ruiz',
+      day: 30,
+      amount: 1000,
+      lastPaid: 'septiembre',
+    })
+    expect(parseQueueTag('Pedro_Lopez   -[-/[/30:/1000://30-YA PAGO-SEPTIEMBRE-')).toMatchObject({ name: 'Pedro_Lopez', day: 30, amount: 1000 })
+    expect(parseQueueTag('Torre 9')).toEqual({ name: 'Torre 9', tag: null, day: null, amount: null, lastPaid: null })
   })
 
   it('saca los clientes PPPoE de /ppp/secret', () => {
