@@ -44,7 +44,8 @@ export class RouterOSError extends Error {
 }
 
 /** Comandos POST permitidos: solo lectura de estado, nunca cambios de configuración. */
-const READ_ONLY_POST = new Set(['/interface/monitor-traffic'])
+// Comandos que solo leen o miden (no cambian la configuración del router).
+const READ_ONLY_POST = new Set(['/interface/monitor-traffic', '/ping'])
 
 const queues = new Map<string, Promise<unknown>>()
 
@@ -243,6 +244,10 @@ const WRITE_RULES: Array<{ method: 'PUT' | 'PATCH' | 'DELETE'; path: RegExp; fie
   { method: 'PUT', path: /^\/interface\/wireguard\/peers$/, fields: ['interface', 'public-key', 'allowed-address', 'comment'] },
   { method: 'PATCH', path: new RegExp(`^/interface/wireguard/peers/${ID}$`), fields: ['disabled'] },
   { method: 'PATCH', path: new RegExp(`^/ip/cloud/back-to-home-users/${ID}$`), fields: ['disabled'] },
+  // Solo al eliminar un cliente y si el usuario elige borrarlo también del MikroTik (remove-service.ts):
+  // su usuario PPPoE o su cola simple, buscados por nombre o IP exactos.
+  { method: 'DELETE', path: new RegExp(`^/ppp/secret/${ID}$`) },
+  { method: 'DELETE', path: new RegExp(`^/queue/simple/${ID}$`) },
 ]
 
 export async function rosWrite<T = unknown>(

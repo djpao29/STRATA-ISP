@@ -38,9 +38,9 @@ const SORTS = {
   name: (a: Row, b: Row) => (a.customer ?? a.user ?? '').localeCompare(b.customer ?? b.user ?? '', 'es'),
 }
 
-export function TrafficClient() {
+export function TrafficClient({ initialQuery = '' }: { initialQuery?: string }) {
   const { data, error, updatedAt } = usePolling<Data>('/api/customers/traffic', 15_000)
-  const [q, setQ] = useState('')
+  const [q, setQ] = useState(initialQuery)
   const [filter, setFilter] = useState<'all' | 'online' | 'offline' | 'unlinked'>('all')
   const [sort, setSort] = useState<keyof typeof SORTS>('down')
 

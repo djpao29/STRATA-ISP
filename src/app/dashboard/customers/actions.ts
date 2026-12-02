@@ -12,7 +12,7 @@ import { audit } from '@/lib/audit'
 import { formToObject, optionalText, toActionError, type ActionState } from '@/lib/actions'
 import { createCustomerWithService } from '@/lib/onboarding'
 import { normalizeOnuId } from '@/lib/olt/console'
-import { processSoon, reconnectCustomer, suspendCustomer } from '@/lib/zones/network'
+import { applyCustomerStatus } from '@/lib/customer-status'
 
 const phoneRule = /^\+?[0-9 ()-]{7,20}$/
 
@@ -201,21 +201,8 @@ export async function setCustomerStatus(_: ActionState, formData: FormData): Pro
       .object({ id: z.string(), status: customerSchema.shape.status })
       .parse(formToObject(formData))
     const customer = await findOwned(id, user.tenantId)
-    const reason = `Cambio manual a ${status === 'SUSPENDED' ? 'suspendido' : status === 'CANCELLED' ? 'cancelado' : status === 'ACTIVE' ? 'activo' : 'pendiente'}`
-    let network = ''
-    if (status === 'SUSPENDED' || status === 'CANCELLED') {
-      // Cortar en el router; para "cancelado" se corta y luego se deja el estado cancelado.
-      const r = await suspendCustomer(id, 'MANUAL', reason, user.id)
-      if (status === 'CANCELLED') await prisma.customer.update({ where: { id }, data: { status: 'CANCELLED' } })
-      network = r?.queued ? ` · corte enviado a ${r.queued} servicio(s)` : ''
-    } else if (status === 'ACTIVE' && (customer.status === 'SUSPENDED' || customer.status === 'CANCELLED')) {
-      const r = await reconnectCustomer(id, 'MANUAL', reason, user.id)
-      network = r?.queued ? ` · reconexión enviada a ${r.queued} servicio(s)` : ''
-    } else {
-      await prisma.customer.update({ where: { id }, data: { status } })
-    }
-    await audit({ tenantId: user.tenantId, userId: user.id, action: 'customer.status', entity: 'Customer', entityId: id, details: { status } })
-    processSoon(id)
+    const { queued } = await applyCustomerStatus(user, customer, status)
+    const network = !queued ? '' : status === 'ACTIVE' ? ` · reconexión enviada a ${queued} servicio(s)` : ` · corte enviado a ${queued} servicio(s)`
     revalidatePath(`/dashboard/customers/${id}`)
     revalidatePath('/dashboard/customers')
     return { ok: true, message: `Estado actualizado${network}` }
@@ -234,7 +221,7 @@ export async function deleteCustomer(_: ActionState, formData: FormData): Promis
       prisma.payment.count({ where: { customerId: id } }),
     ])
     if (invoices + payments > 0) {
-      throw new Error('El cliente tiene facturas o pagos. Cámbialo a "Cancelado" en lugar de eliminarlo.')
+      throw new Error('El cliente tiene facturas o pagos. Retíralo, o márcalo en la lista y usa Herramientas › Eliminar con «Borrar también sus facturas y pagos» (solo administradores).')
     }
     if (await prisma.equipmentCharge.count({ where: { customerId: id, status: 'PENDING' } })) {
       throw new Error('El cliente tiene pendientes por cambio de equipo. Cóbralos o cancélalos en Finanzas antes de eliminarlo.')

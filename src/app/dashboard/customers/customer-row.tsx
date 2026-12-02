@@ -7,6 +7,7 @@ import { ActionButton } from '@/components/forms/action-form'
 import type { ActionState } from '@/lib/actions'
 import { customerHref } from '@/lib/customer-list'
 import { cn } from '@/lib/utils'
+import { RowCheckbox } from './bulk'
 
 type Action = (state: ActionState, formData: FormData) => Promise<ActionState>
 
@@ -19,6 +20,7 @@ export type CustomerRowData = {
   zone: string | null
   phone: string
   address: string | null
+  coordinates: string | null
   suspendedAt: string | null
   suspendedPlans: string[]
   services: Array<{ id: string; plan: string; access: string; router: string | null; active: boolean; cut: boolean }>
@@ -45,6 +47,9 @@ export function CustomerRow({ c, back, canWrite, setStatus, remove }: { c: Custo
   return (
     <Fragment>
       <tr id={`cliente-${c.id}`} className="border-b border-gray-100 align-middle hover:bg-gray-50/70">
+        <td className="px-3 py-3 print:hidden">
+          <RowCheckbox id={c.id} name={c.name} />
+        </td>
         <td className="whitespace-nowrap px-3 py-3">
           <div className="flex items-center gap-1.5">
             {c.services.length > 0 ? (
@@ -183,6 +188,7 @@ export function CustomerRow({ c, back, canWrite, setStatus, remove }: { c: Custo
       </tr>
       {open && (
         <tr className="border-b border-gray-100 bg-gray-50/80">
+          <td className="print:hidden" />
           <td />
           <td colSpan={7} className="px-3 pb-3 pt-1">
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">

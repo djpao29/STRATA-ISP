@@ -20,6 +20,7 @@ import {
 import { deleteCustomer, setCustomerStatus } from './actions'
 import { CustomerRow, type CustomerRowData } from './customer-row'
 import { RestoreCustomer } from './list-position'
+import { BulkBar, BulkProvider, SelectPageCheckbox } from './bulk'
 import { ExportButtons, FilterSelect, SearchBox, Tabs } from './list-filters'
 
 export const metadata = { title: 'Clientes' }
@@ -100,6 +101,7 @@ export default async function CustomersPage({ searchParams }: Props) {
         active: s.isActive,
         cut: s.networkState === 'SUSPENDED',
       })),
+      coordinates: c.coordinates,
       pending: inv?._sum.amount && Number(inv._sum.amount) > 0 ? formatCurrency(inv._sum.amount, currency) : null,
       pendingCount: inv?._count ?? 0,
       promise: c.paymentPromises[0] ? formatDay(c.paymentPromises[0].promisedDate, 'UTC') : null,
@@ -167,6 +169,7 @@ export default async function CustomersPage({ searchParams }: Props) {
         </div>
       </div>
 
+      <BulkProvider pageIds={rows.map((r) => r.id)}>
       <div className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center gap-3 border-b border-gray-100 px-4 py-3 text-sm text-gray-600">
           <Users className="h-4 w-4 text-gray-400" />
@@ -179,10 +182,24 @@ export default async function CustomersPage({ searchParams }: Props) {
           </span>
         </div>
 
+        <BulkBar
+          rows={rows.map((r) => ({ id: r.id, name: r.name, coordinates: r.coordinates }))}
+          total={total}
+          filter={filterParams(f).toString()}
+          back={back}
+          zones={zones}
+          canWrite={canWrite}
+          canBilling={can(user.role, 'billing')}
+          canMonitor={can(user.role, 'monitoring')}
+          canAdmin={can(user.role, 'settings')}
+        />
         <div className="overflow-x-auto">
           <table className="w-full min-w-[1000px] text-sm">
             <thead>
               <tr className="border-b border-gray-200 bg-gray-50 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+                <th className="w-8 px-3 py-2.5 print:hidden">
+                  <SelectPageCheckbox />
+                </th>
                 <SortTh f={f} sort="code" href={href} label="ID" className="w-32" />
                 <SortTh f={f} sort="name" href={href} label="Nombre" />
                 <SortTh f={f} sort="zone" href={href} label="Zona" />
@@ -204,7 +221,7 @@ export default async function CustomersPage({ searchParams }: Props) {
               ))}
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="px-3 py-10 text-center text-sm text-gray-500">
+                  <td colSpan={9} className="px-3 py-10 text-center text-sm text-gray-500">
                     {total === 0 && !f.q && !f.tab ? 'Todavía no hay clientes. Crea el primero.' : 'Ningún cliente coincide con el filtro.'}
                   </td>
                 </tr>
@@ -235,6 +252,7 @@ export default async function CustomersPage({ searchParams }: Props) {
           </nav>
         )}
       </div>
+      </BulkProvider>
     </div>
   )
 }
