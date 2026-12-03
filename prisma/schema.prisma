@@ -429,6 +429,8 @@ model Invoice {
   issueDate   DateTime      @default(now())
   dueDate     DateTime
   paidDate    DateTime?
+  /// No avisar por WhatsApp de esta factura como «nueva» (p. ej. al regenerar facturas corregidas).
+  silent      Boolean       @default(false)
   customerId  String
   serviceId   String?
   tenantId    String

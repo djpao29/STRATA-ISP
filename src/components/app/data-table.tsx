@@ -11,7 +11,8 @@ export function DataTable({
   children,
 }: {
   title?: string
-  headers: string[]
+  /** Textos de las columnas; también admite un elemento (p. ej. una casilla de selección). */
+  headers: React.ReactNode[]
   emptyText?: string
   rowCount: number
   /** Botones a la derecha del título. */
@@ -37,8 +38,8 @@ export function DataTable({
             <table className="table">
               <thead>
                 <tr>
-                  {headers.map((h) => (
-                    <th key={h}>{h}</th>
+                  {headers.map((h, i) => (
+                    <th key={typeof h === 'string' ? h : i}>{h}</th>
                   ))}
                 </tr>
               </thead>

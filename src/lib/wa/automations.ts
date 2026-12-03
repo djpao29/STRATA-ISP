@@ -125,7 +125,8 @@ export async function candidates(a: Pick<WaAutomation, 'id' | 'kind' | 'days' | 
       return rows.map((i) => ({ customerId: i.customerId, key: `${a.kind}:${i.id}:${a.days}`, refId: i.id, vars: invoiceVars(i) }))
     }
     case 'INVOICE_PENDING': {
-      const fresh = await prisma.invoice.findMany({ where: { ...pending, createdAt: { gte: from } }, select })
+      // Las marcadas «sin aviso» (facturas regeneradas al corregir un error) no se avisan como nuevas.
+      const fresh = await prisma.invoice.findMany({ where: { ...pending, silent: false, createdAt: { gte: from } }, select })
       const out = fresh.map((i) => ({ customerId: i.customerId, key: `${a.kind}:${i.id}`, refId: i.id, vars: invoiceVars(i) }))
       if (a.days > 0) {
         const rest = await prisma.invoice.findMany({ where: { ...pending, issueDate: { lt: today } }, select })

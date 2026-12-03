@@ -456,24 +456,34 @@ function InvoiceDialog(p: {
   count: number
   busy: boolean
   onClose: () => void
-  onConfirm: (d: { description: string; dueDate: string; mode: 'plan' | 'fixed'; amount?: number }) => void
+  onConfirm: (d: { month: string; description: string; dueDate: string; mode: 'plan' | 'fixed'; amount?: number }) => void
 }) {
-  const today = new Date()
-  const plusDays = (n: number) => new Date(today.getTime() + n * 86400000).toISOString().slice(0, 10)
-  const month = today.toLocaleDateString('es-DO', { month: 'long', year: 'numeric' })
-  const [description, setDescription] = useState(`Servicio de internet ${month}`)
-  const [dueDate, setDueDate] = useState(plusDays(5))
+  // Sin valores por adelantado: el mes y el vencimiento se eligen a propósito (así no se factura el mes equivocado).
+  const [month, setMonth] = useState('')
+  const [description, setDescription] = useState('')
+  const [dueDate, setDueDate] = useState('')
+  const pickMonth = (ym: string) => {
+    setMonth(ym)
+    if (!ym) return
+    const [y, m] = ym.split('-').map(Number)
+    const label = new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString('es-DO', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+    setDescription(`Servicio de internet ${label}`)
+  }
   const [mode, setMode] = useState<'plan' | 'fixed'>('plan')
   const [amount, setAmount] = useState('')
   return (
     <Modal open={p.open} onClose={p.onClose} title={`Generar factura a ${p.count} cliente(s)`}>
       <div className="space-y-3 p-5 text-sm">
         <label className="block">
+          <span className="text-gray-700">Mes que se factura</span>
+          <input type="month" value={month} onChange={(e) => pickMonth(e.target.value)} className="mt-1 h-10 w-full rounded-md border px-3" />
+        </label>
+        <label className="block">
           <span className="text-gray-700">Descripción</span>
           <input value={description} onChange={(e) => setDescription(e.target.value)} maxLength={300} className="mt-1 h-10 w-full rounded-md border px-3" />
         </label>
         <label className="block">
-          <span className="text-gray-700">Vence el</span>
+          <span className="text-gray-700">Fecha límite de pago</span>
           <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="mt-1 h-10 w-full rounded-md border px-3" />
         </label>
         <fieldset className="space-y-1">
@@ -486,7 +496,9 @@ function InvoiceDialog(p: {
             {mode === 'fixed' && <input type="number" min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} className="h-8 w-28 rounded-md border px-2" aria-label="Monto" />}
           </label>
         </fieldset>
-        <p className="text-xs text-gray-500">Se crea una factura por cliente. Los que no tienen un plan activo con precio quedan fuera y se te avisa.</p>
+        <p className="text-xs text-gray-500">
+          Se crea una factura por cliente. No se crea si ya tiene factura de ese mes, ni si no tiene un plan activo con precio; se te avisa de ambos.
+        </p>
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={p.onClose} disabled={p.busy}>
             Cancelar
@@ -494,8 +506,8 @@ function InvoiceDialog(p: {
           <Button
             type="button"
             className="bg-sky-600 text-white hover:bg-sky-700"
-            disabled={p.busy || !description.trim() || !dueDate || (mode === 'fixed' && !(Number(amount) > 0))}
-            onClick={() => p.onConfirm({ description, dueDate, mode, amount: mode === 'fixed' ? Number(amount) : undefined })}
+            disabled={p.busy || !month || !description.trim() || !dueDate || (mode === 'fixed' && !(Number(amount) > 0))}
+            onClick={() => p.onConfirm({ month, description, dueDate, mode, amount: mode === 'fixed' ? Number(amount) : undefined })}
           >
             {p.busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
             Generar facturas

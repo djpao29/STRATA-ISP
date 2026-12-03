@@ -1,5 +1,4 @@
 import Link from 'next/link'
-import type { InvoiceStatus, Prisma } from '@prisma/client'
 import { AlertTriangle, CheckCircle2, Clock, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -7,7 +6,8 @@ import { PageHeader } from '@/components/app/page-header'
 import { DataTable } from '@/components/app/data-table'
 import { StatusBadge } from '@/components/app/status-badge'
 import { StatCard, StatGrid } from '@/components/app/stat-card'
-import { PAGE_SIZE, Pagination, SearchBar, param, parsePage } from '@/components/app/list-controls'
+import { PAGE_SIZE, Pagination, parsePage } from '@/components/app/list-controls'
+import { Search } from 'lucide-react'
 import { prisma } from '@/lib/prisma'
 import { requireUser } from '@/lib/session'
 import { markOverdueInvoices } from '@/lib/billing'
@@ -16,6 +16,8 @@ import { formatCurrency, formatDate } from '@/lib/format'
 import { invoiceStatusOptions } from '@/lib/labels'
 import { generateInvoices } from './actions'
 import { GenerateInvoicesForm } from './forms'
+import { billingWhere, invoiceMonths, monthRange, readBillingFilters } from '@/lib/invoice-bulk'
+import { InvoiceBulkBar, InvoiceSelection, PageCheckbox, RowCheckbox } from './billing-bulk'
 
 export const metadata = { title: 'Facturación' }
 
@@ -25,25 +27,14 @@ export default async function BillingPage({ searchParams }: Props) {
   const user = await requireUser('billing')
   await markOverdueInvoices(user.tenantId)
 
-  const q = param(searchParams.q)
-  const status = param(searchParams.status) as InvoiceStatus | undefined
+  const f = readBillingFilters(searchParams)
+  const { q, status, month } = f
   const page = parsePage(searchParams.page)
   const currency = user.tenant.currency
-
-  const where: Prisma.InvoiceWhereInput = {
-    tenantId: user.tenantId,
-    ...(status && invoiceStatusOptions.some((o) => o.value === status) ? { status } : {}),
-    ...(q
-      ? {
-          OR: [
-            { number: { contains: q, mode: 'insensitive' } },
-            { customer: { firstName: { contains: q, mode: 'insensitive' } } },
-            { customer: { lastName: { contains: q, mode: 'insensitive' } } },
-            { customer: { cedula: { contains: q } } },
-          ],
-        }
-      : {}),
-  }
+  const tenant = { id: user.tenantId, timezone: user.tenant.timezone }
+  const where = billingWhere(user.tenantId, f, tenant.timezone)
+  const months = await invoiceMonths(tenant)
+  const filter = new URLSearchParams(Object.entries({ q, status, month }).filter((e): e is [string, string] => !!e[1])).toString()
 
   const monthStart = monthStartIn(user.tenant.timezone)
 
@@ -107,15 +98,49 @@ export default async function BillingPage({ searchParams }: Props) {
         </CardContent>
       </Card>
 
-      <SearchBar q={q} status={status} placeholder="Buscar por número, cliente o cédula" statusOptions={invoiceStatusOptions} />
+      <form className="flex flex-col gap-2 sm:flex-row" role="search">
+        <div className="relative flex-1">
+          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+          <input
+            name="q"
+            defaultValue={q}
+            placeholder="Buscar por número, cliente o cédula"
+            className="flex h-10 w-full rounded-md border border-input bg-background pl-10 pr-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          />
+        </div>
+        <select name="month" defaultValue={month ?? ''} aria-label="Mes facturado" className="h-10 rounded-md border border-input bg-background px-3 text-sm">
+          <option value="">Todos los meses</option>
+          {months.map((m) => (
+            <option key={m.ym} value={m.ym}>
+              {m.label} ({m.count})
+            </option>
+          ))}
+        </select>
+        <select name="status" defaultValue={status ?? ''} aria-label="Estado" className="h-10 rounded-md border border-input bg-background px-3 text-sm">
+          <option value="">Todos los estados</option>
+          {invoiceStatusOptions.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+        <Button type="submit" variant="secondary">
+          Filtrar
+        </Button>
+      </form>
 
+      <InvoiceSelection pageIds={invoices.map((i) => i.id)}>
+      <InvoiceBulkBar total={total} filter={filter} monthLabel={month ? monthRange(month).label : null} currency={currency} />
       <DataTable
-        headers={['Número', 'Cliente', 'Concepto', 'Emisión', 'Vence', 'Monto', 'Estado']}
+        headers={[<PageCheckbox key="sel" />, 'Número', 'Cliente', 'Concepto', 'Emisión', 'Vence', 'Monto', 'Estado']}
         rowCount={invoices.length}
         emptyText={q || status ? 'Ninguna factura coincide con el filtro.' : 'Todavía no hay facturas.'}
       >
         {invoices.map((i) => (
           <tr key={i.id}>
+            <td className="w-8">
+              <RowCheckbox id={i.id} label={i.number} />
+            </td>
             <td>
               <Link href={`/dashboard/billing/${i.id}`} className="font-medium text-blue-700 hover:underline">
                 {i.number}
@@ -139,8 +164,9 @@ export default async function BillingPage({ searchParams }: Props) {
           </tr>
         ))}
       </DataTable>
+      </InvoiceSelection>
 
-      <Pagination page={page} total={total} basePath="/dashboard/billing" params={{ q, status }} />
+      <Pagination page={page} total={total} basePath="/dashboard/billing" params={{ q, status, month }} />
     </div>
   )
 }

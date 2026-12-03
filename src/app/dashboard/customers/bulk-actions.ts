@@ -13,6 +13,7 @@ import { connectionFor } from '@/lib/mikrotik/connection'
 import { rosGet, rosRequest, RouterOSError } from '@/lib/mikrotik/client'
 import { removeServiceFromRouter } from '@/lib/mikrotik/remove-service'
 import { can } from '@/lib/permissions'
+import { invoiceMonthWhere, monthRange } from '@/lib/invoice-bulk'
 
 /** Tope por acción masiva, para que una sola corrida no se alargue demasiado. */
 const MAX_BULK = 1000
@@ -83,6 +84,8 @@ export async function bulkStatus(target: BulkTarget, status: 'ACTIVE' | 'SUSPEND
 }
 
 const invoiceInput = z.object({
+  /** Mes que se factura (AAAA-MM): queda como periodo de la factura y evita facturar dos veces el mismo mes. */
+  month: z.string({ required_error: 'Elige el mes que se factura' }).regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Elige el mes que se factura'),
   description: z.string().trim().min(1, 'Escribe la descripción').max(300),
   dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha inválida'),
   mode: z.enum(['plan', 'fixed']),
@@ -104,11 +107,27 @@ export async function bulkInvoice(target: BulkTarget, input: z.input<typeof invo
       select: { customerId: true, plan: { select: { price: true } } },
     })
     const dueDate = new Date(`${d.dueDate}T00:00:00.000Z`)
+    const range = monthRange(d.month)
+    if (dueDate < range.start) throw new Error('La fecha de vencimiento no puede ser anterior al mes que se factura.')
+    const tz = user.tenant.timezone
+    const already = new Set(
+      (
+        await prisma.invoice.findMany({
+          where: { tenantId: user.tenantId, customerId: { in: customers.map((c) => c.id) }, status: { not: 'CANCELLED' }, ...invoiceMonthWhere(d.month, tz) },
+          select: { customerId: true },
+        })
+      ).map((i) => i.customerId)
+    )
+    const duplicated: string[] = []
     let created = 0
     let total = 0
     const skipped: string[] = []
     const errors: string[] = []
     for (const c of customers) {
+      if (already.has(c.id)) {
+        duplicated.push(name(c))
+        continue
+      }
       const amount = d.mode === 'fixed' ? d.amount! : services.filter((s) => s.customerId === c.id).reduce((a, s) => a + Number(s.plan.price), 0)
       if (!(amount > 0)) {
         skipped.push(name(c))
@@ -116,7 +135,9 @@ export async function bulkInvoice(target: BulkTarget, input: z.input<typeof invo
       }
       try {
         const inv = await prisma.$transaction(async (tx) =>
-          tx.invoice.create({ data: { customerId: c.id, tenantId: user.tenantId, description: d.description, amount, dueDate, number: await nextInvoiceNumber(tx, user.tenantId) } })
+          tx.invoice.create({
+            data: { customerId: c.id, tenantId: user.tenantId, description: d.description, amount, dueDate, periodStart: range.start, periodEnd: range.end, number: await nextInvoiceNumber(tx, user.tenantId) },
+          })
         )
         await audit({ tenantId: user.tenantId, userId: user.id, action: 'invoice.create', entity: 'Invoice', entityId: inv.id, details: { number: inv.number, bulk: true } })
         created++
@@ -131,10 +152,14 @@ export async function bulkInvoice(target: BulkTarget, input: z.input<typeof invo
       ok: errors.length === 0,
       message:
         `${created} factura(s) creada(s) por ${total.toLocaleString('es-DO', { minimumFractionDigits: 2 })} en total` +
+        (duplicated.length ? `; ${duplicated.length} ya tenían factura de ${range.label} y no se les creó otra` : '') +
         (skipped.length ? `; ${skipped.length} sin factura porque no tienen plan activo con precio` : '') +
         (errors.length ? `; ${errors.length} con error` : '') +
         '.',
-      errors: [...errors, ...(skipped.length ? [`Sin plan con precio: ${skipped.slice(0, 15).join(', ')}${skipped.length > 15 ? '…' : ''}`] : [])].slice(0, 20),
+      errors: [
+        ...errors,
+        ...(duplicated.length ? [`Ya facturados en ${range.label}: ${duplicated.slice(0, 15).join(', ')}${duplicated.length > 15 ? '…' : ''}`] : []),
+        ...(skipped.length ? [`Sin plan con precio: ${skipped.slice(0, 15).join(', ')}${skipped.length > 15 ? '…' : ''}`] : [])].slice(0, 20),
     }
   } catch (e) {
     return { ok: false, error: toActionError(e).error }

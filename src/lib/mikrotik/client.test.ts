@@ -108,13 +108,17 @@ describe('cliente REST de RouterOS', () => {
 
   it('escrituras: solo la lista cerrada de cortes y reconexiones, con campos permitidos', async () => {
     const before = requests.length
-    await expect(rosWrite(conn, 'DELETE', '/ppp/secret/*1')).rejects.toThrow(/no permitida/)
+    // Borrar un usuario PPPoE o una cola concretos (por id) solo se permite al eliminar un cliente (remove-service.ts);
+    // borrar el menú entero o cualquier otra cosa, nunca.
+    await expect(rosWrite(conn, 'DELETE', '/ppp/secret')).rejects.toThrow(/no permitida/)
+    await expect(rosWrite(conn, 'DELETE', '/ppp/secret/*1/x')).rejects.toThrow(/no permitida/)
     await expect(rosWrite(conn, 'PATCH', '/system/identity')).rejects.toThrow(/no permitida/)
     await expect(rosWrite(conn, 'PUT', '/ip/firewall/filter', { chain: 'forward' })).rejects.toThrow(/no permitida/)
     await expect(rosWrite(conn, 'PATCH', '/ppp/secret/*1', { service: 'l2tp' })).rejects.toThrow(/Campos no permitidos/)
     await expect(rosWrite(conn, 'PATCH', '/ppp/secret/*1', { disabled: 'yes', service: 'any' })).rejects.toThrow(/Campos no permitidos/)
     await expect(rosWrite(conn, 'DELETE', '/ppp/profile/*1')).rejects.toThrow(/no permitida/)
-    await expect(rosWrite(conn, 'DELETE', '/queue/simple/*1')).rejects.toThrow(/no permitida/)
+    await expect(rosWrite(conn, 'DELETE', '/queue/simple')).rejects.toThrow(/no permitida/)
+    await expect(rosWrite(conn, 'DELETE', '/queue/tree/*1')).rejects.toThrow(/no permitida/)
     await expect(rosWrite(conn, 'PATCH', '/ppp/profile/*1', { name: 'otro' })).rejects.toThrow(/Campos no permitidos/)
     await expect(rosWrite(conn, 'PATCH', '/queue/simple/*1', { target: '0.0.0.0/0' })).rejects.toThrow(/Campos no permitidos/)
     expect(requests.length).toBe(before) // nada llegó al router
