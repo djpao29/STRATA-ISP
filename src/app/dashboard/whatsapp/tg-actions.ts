@@ -8,6 +8,7 @@ import { requireActionUser } from '@/lib/session'
 import { formToObject, toActionError, type ActionState } from '@/lib/actions'
 import { connectBot, disconnectBot, linkCode, reconnectBot, removeBot, unlinkCustomer } from '@/lib/tg/bot'
 import { telegramEnabled } from '@/lib/tg/engine'
+import { logoutAccount, startLogin, submitCode, submitPassword } from '@/lib/tg/account'
 import { enqueue } from '@/lib/wa/queue'
 
 const PATH = '/dashboard/whatsapp'
@@ -54,13 +55,16 @@ export async function saveChannelSettings(_: ActionState, f: FormData): Promise<
     const int = (min: number, max: number) => z.coerce.number({ invalid_type_error: 'Número' }).int('Entero').min(min, `Mínimo ${min}`).max(max, `Máximo ${max}`)
     const d = z
       .object({
-        channelMode: z.enum(['WHATSAPP_FIRST', 'WHATSAPP_ONLY', 'TELEGRAM_ONLY']),
+        channelMode: z.enum(['WHATSAPP_FIRST', 'BOTH', 'WHATSAPP_ONLY', 'TELEGRAM_ONLY']),
         fallbackStuckMin: int(0, 1440),
         fallbackUndeliveredMin: int(0, 1440),
         maxAttempts: int(1, 10),
         retryDelayMin: int(1, 240),
         tgMaxAttempts: int(1, 10),
         tgRetryDelayMin: int(1, 240),
+        tgAccountMinDelaySec: int(10, 3600),
+        tgAccountMaxPerHour: int(1, 500),
+        tgAccountMaxPerDay: int(1, 2000),
       })
       .parse(raw)
     const data = { ...d, fallbackEnabled: raw.fallbackEnabled === 'on', autoRetry: raw.autoRetry === 'on' }
@@ -120,6 +124,55 @@ export async function unlinkTelegram(_: ActionState, f: FormData): Promise<Actio
     await audit({ tenantId: user.tenantId, userId: user.id, action: 'telegram.unlink', entity: 'Customer', entityId: customerId, details: { by: 'panel' } })
     done(customerId)
     return ok ? { ok: true, message: 'Telegram desvinculado' } : { error: 'El cliente no tenía Telegram vinculado.' }
+  } catch (e) {
+    return toActionError(e)
+  }
+}
+
+// ── Cuenta personal de Telegram (por número) ──────────────────────────────
+
+export async function telegramAccountStart(_: ActionState, f: FormData): Promise<ActionState> {
+  try {
+    const user = await requireActionUser('settings')
+    const d = formToObject(f)
+    await startLogin(user, { apiId: Number(d.apiId), apiHash: (d.apiHash ?? '').trim(), phone: d.phone ?? '' })
+    done()
+    return { ok: true, message: 'Telegram envió un código a esa cuenta (en la aplicación de Telegram). Escríbelo abajo.' }
+  } catch (e) {
+    return toActionError(e)
+  }
+}
+
+export async function telegramAccountCode(_: ActionState, f: FormData): Promise<ActionState> {
+  try {
+    const user = await requireActionUser('settings')
+    const code = z.string({ required_error: 'Escribe el código' }).regex(/^\d[\d\s-]{3,10}$/, 'El código son 5 dígitos').parse(formToObject(f).code)
+    const r = await submitCode(user, code)
+    done()
+    return { ok: true, message: r.needPassword ? 'Código correcto. Esta cuenta tiene verificación en dos pasos: escribe su contraseña.' : 'Cuenta de Telegram conectada.' }
+  } catch (e) {
+    return toActionError(e)
+  }
+}
+
+export async function telegramAccountPassword(_: ActionState, f: FormData): Promise<ActionState> {
+  try {
+    const user = await requireActionUser('settings')
+    const password = z.string({ required_error: 'Escribe la contraseña' }).min(1).max(256).parse(f.get('password'))
+    await submitPassword(user, password)
+    done()
+    return { ok: true, message: 'Cuenta de Telegram conectada.' }
+  } catch (e) {
+    return toActionError(e)
+  }
+}
+
+export async function telegramAccountLogout(_: ActionState): Promise<ActionState> {
+  try {
+    const user = await requireActionUser('settings')
+    await logoutAccount(user)
+    done()
+    return { ok: true, message: 'Sesión de Telegram cerrada y borrada de este servidor.' }
   } catch (e) {
     return toActionError(e)
   }

@@ -84,6 +84,35 @@ describe.skipIf(!enabled)('Telegram y envío alternativo', async () => {
   const tgActions = await import('@/app/dashboard/whatsapp/tg-actions')
   const { toTelegramHtml } = await import('./format')
   const { WaSendError } = await import('@/lib/wa/rules')
+  const account = await import('./account')
+
+  // Doble de la cuenta personal: teléfonos con Telegram, envíos hechos y errores programados (como los de Telegram).
+  const acc = { users: new Map<string, string>(), sent: [] as Array<{ userId: string; html: string }>, resolves: 0, next: [] as Error[] }
+  const rpc = (errorMessage: string, seconds?: number) => Object.assign(new Error(errorMessage), { errorMessage, seconds })
+  account.setAccountFactory(async (tenantId) => {
+    const a = await prisma.telegramAccount.findUnique({ where: { tenantId } })
+    if (a?.status !== 'CONNECTED') return null
+    return {
+      async resolve(phone: string) {
+        acc.resolves++
+        const id = acc.users.get(phone)
+        return id ? { userId: id, accessHash: `h${id}` } : null
+      },
+      async send(peer: { userId: string }, html: string) {
+        const e = acc.next.shift()
+        if (e) throw e
+        acc.sent.push({ userId: peer.userId, html })
+        return String(acc.sent.length)
+      },
+      async close() {},
+    }
+  })
+  const connectAccount = () =>
+    prisma.telegramAccount.upsert({
+      where: { tenantId: T },
+      update: { status: 'CONNECTED', floodUntil: null, nextSendAt: null },
+      create: { tenantId: T, apiId: 1, apiHashEnc: 'x', phone: '18090000001', sessionEnc: 'x', status: 'CONNECTED' },
+    })
 
   const T = 't-tg-test'
   const NOON = new Date('2026-12-01T15:00:00Z') // martes 11:00 en Santo Domingo: dentro del horario
@@ -129,6 +158,8 @@ describe.skipIf(!enabled)('Telegram y envío alternativo', async () => {
     await prisma.waSettings.deleteMany(w)
     await prisma.waSession.deleteMany(w)
     await prisma.telegramLinkCode.deleteMany(w)
+    await prisma.telegramPeer.deleteMany(w)
+    await prisma.telegramAccount.deleteMany(w)
     await prisma.telegramLink.deleteMany(w)
     await prisma.telegramBot.deleteMany(w)
     await prisma.payment.deleteMany(w)
@@ -147,6 +178,7 @@ describe.skipIf(!enabled)('Telegram y envío alternativo', async () => {
   beforeEach(async () => {
     await wipe()
     Object.assign(fake.state, { sent: [], updates: [], next: [], tokenOk: true, offsets: [] })
+    Object.assign(acc, { users: new Map(), sent: [], resolves: 0, next: [] })
     waSent = []
     waFail = null
     clock = NOON
@@ -412,6 +444,123 @@ describe.skipIf(!enabled)('Telegram y envío alternativo', async () => {
     expect(fake.state.sent.at(-1)!.text).toMatch(/f1/)
     // Repetir el ciclo no duplica.
     expect((await telegramCycle(T, new Date(), { automations: true })).sent).toBe(0)
+  })
+
+  describe('cuenta de Telegram por número y modo «ambos canales»', () => {
+    it('ambos canales: cada aviso sale por WhatsApp y por Telegram (por su número), una sola vez', async () => {
+      await connectAccount()
+      await settings({ channelMode: 'BOTH' })
+      await customer('h1', '8095550151')
+      acc.users.set('18095550151', '900001')
+      const r = await q.enqueue({ tenantId: T, kind: 'MANUAL', customerId: 'h1', body: 'Tu factura vence el 5', dedupeKey: 'aviso:1' }, clock)
+      expect(r.ok).toBe(true)
+      const both = await prisma.waMessage.findMany({ where: { tenantId: T }, orderBy: { channel: 'asc' } })
+      expect(both.map((m) => [m.channel, m.dedupeKey])).toEqual([
+        ['WHATSAPP', 'aviso:1'],
+        ['TELEGRAM', 'aviso:1#tg'],
+      ])
+      expect((await q.enqueue({ tenantId: T, kind: 'MANUAL', customerId: 'h1', body: 'Tu factura vence el 5', dedupeKey: 'aviso:1' }, clock)).ok).toBe(false)
+      expect((await waStep()).sent).toBeTruthy()
+      expect(await sender.processTelegram(T, NOON)).toMatchObject({ sent: expect.any(String) })
+      expect(waSent).toEqual(['18095550151:Tu factura vence el 5'])
+      expect(acc.sent).toEqual([{ userId: '900001', html: 'Tu factura vence el 5' }])
+      expect((await prisma.waMessage.findFirstOrThrow({ where: { channel: 'TELEGRAM' } })).tgVia).toBe('cuenta')
+      expect(await sender.runFallbacks(T, NOON)).toBe(0)
+    })
+    it('confirmación de pago en ambos canales, sin repetirse', async () => {
+      await connectAccount()
+      await settings({ channelMode: 'BOTH' })
+      await customer('h2', '8095550152')
+      acc.users.set('18095550152', '900002')
+      await au.ensureDefaults(T)
+      await prisma.waAutomation.updateMany({ where: { tenantId: T, kind: 'PAYMENT_CONFIRMATION' }, data: { enabled: true, enabledAt: new Date(Date.now() - 60_000) } })
+      await prisma.payment.create({ data: { tenantId: T, customerId: 'h2', amount: 1000, paidDate: new Date(), status: 'APPROVED' } })
+      await au.runAutomations(T)
+      await au.runAutomations(T)
+      const ms = await prisma.waMessage.findMany({ where: { tenantId: T, customerId: 'h2' } })
+      expect(ms.map((m) => m.channel).sort()).toEqual(['TELEGRAM', 'WHATSAPP'])
+      expect(await sender.processTelegram(T, new Date(Date.now() + 1000))).toMatchObject({ sent: expect.any(String) })
+      expect(acc.sent[0].html).toMatch(/recibimos tu pago|pago/)
+    })
+    it('un número sin Telegram: falla con motivo, se recuerda y no se vuelve a buscar enseguida', async () => {
+      await connectAccount()
+      await settings({ channelMode: 'TELEGRAM_ONLY' })
+      await customer('h3', '8095550153')
+      const id = await put('h3', 'x')
+      expect((await sender.processTelegram(T, NOON)).failed).toMatch(/no tiene Telegram/)
+      expect((await msg(id)).status).toBe('FAILED')
+      expect(await prisma.telegramPeer.findUniqueOrThrow({ where: { customerId: 'h3' } })).toMatchObject({ found: false, phone: '18095550153' })
+      expect((await q.enqueue({ tenantId: T, kind: 'MANUAL', customerId: 'h3', body: 'y' }, clock)).ok).toBe(false)
+      expect(acc.resolves).toBe(1)
+    })
+    it('se busca una sola vez por cliente y se respeta el intervalo de la cuenta (el bot no espera)', async () => {
+      await connectAccount()
+      await settings({ channelMode: 'TELEGRAM_ONLY', tgAccountMinDelaySec: 60 })
+      await customer('h4', '8095550154')
+      await customer('h5', '')
+      acc.users.set('18095550154', '900004')
+      await link('h5', 7030)
+      await put('h4', 'uno')
+      clock = new Date(clock.getTime() + 1000)
+      await put('h4', 'dos')
+      clock = new Date(clock.getTime() + 1000)
+      const viaBot = await put('h5', 'por bot')
+      const at = new Date(clock.getTime() + 1000)
+      expect(await sender.processTelegram(T, at)).toMatchObject({ sent: expect.any(String) })
+      expect(await sender.processTelegram(T, at)).toEqual({ sent: viaBot }) // la cuenta espera; el bot sigue
+      expect((await sender.processTelegram(T, at)).idle).toMatch(/intervalo/)
+      await prisma.telegramAccount.update({ where: { tenantId: T }, data: { nextSendAt: null } })
+      expect(await sender.processTelegram(T, at)).toMatchObject({ sent: expect.any(String) })
+      expect(acc.sent.map((s) => s.html)).toEqual(['uno', 'dos'])
+      expect(acc.resolves).toBe(1)
+    })
+    it('Telegram pide esperar (FLOOD_WAIT) o limita la cuenta (PEER_FLOOD): se pausa la cuenta sin perder el mensaje', async () => {
+      await connectAccount()
+      await settings({ channelMode: 'TELEGRAM_ONLY' })
+      await customer('h6', '8095550156')
+      acc.users.set('18095550156', '900006')
+      const id = await put('h6', 'x')
+      acc.next.push(rpc('FLOOD_WAIT_120', 120))
+      expect((await sender.processTelegram(T, NOON)).retry).toMatch(/esperar 120/)
+      expect(await msg(id)).toMatchObject({ status: 'QUEUED', tgAttempts: 0 })
+      const a = await prisma.telegramAccount.findUniqueOrThrow({ where: { tenantId: T } })
+      expect(a.floodUntil!.getTime()).toBeGreaterThan(Date.now() + 100_000)
+      await prisma.waMessage.update({ where: { id }, data: { scheduledAt: NOON } })
+      expect((await sender.processTelegram(T, NOON)).idle).toMatch(/esperar/)
+      await prisma.telegramAccount.update({ where: { tenantId: T }, data: { floodUntil: null } })
+      acc.next.push(rpc('PEER_FLOOD'))
+      expect((await sender.processTelegram(T, NOON)).retry).toMatch(/PEER_FLOOD/)
+      expect((await prisma.telegramAccount.findUniqueOrThrow({ where: { tenantId: T } })).floodUntil!.getTime()).toBeGreaterThan(Date.now() + 23 * 3_600_000)
+    })
+    it('sesión cerrada desde el teléfono: la cuenta queda en error y el mensaje espera', async () => {
+      await connectAccount()
+      await settings({ channelMode: 'TELEGRAM_ONLY' })
+      await customer('h7', '8095550157')
+      acc.users.set('18095550157', '900007')
+      const id = await put('h7', 'x')
+      acc.next.push(rpc('AUTH_KEY_UNREGISTERED'))
+      expect((await sender.processTelegram(T, NOON)).retry).toMatch(/sesión/)
+      expect((await prisma.telegramAccount.findUniqueOrThrow({ where: { tenantId: T } })).status).toBe('ERROR')
+      expect(await msg(id)).toMatchObject({ status: 'QUEUED' })
+      expect((await sender.processTelegram(T, NOON)).idle).toBeTruthy()
+    })
+    it('WhatsApp primero: si falla, pasa a Telegram por el número del cliente', async () => {
+      await connectAccount()
+      await customer('h8', '8095550158')
+      acc.users.set('18095550158', '900008')
+      const id = await put('h8', 'cobro')
+      waFail = () => new WaSendError('permanent', 'Número no existe en WhatsApp')
+      await waStep()
+      expect(await sender.runFallbacks(T, NOON)).toBe(1)
+      expect((await sender.processTelegram(T, NOON)).sent).toBe(id)
+      expect(acc.sent).toEqual([{ userId: '900008', html: 'cobro' }])
+    })
+    it('traduce los errores de Telegram', () => {
+      expect(account.accountError(rpc('FLOOD_WAIT_30', 30))).toMatchObject({ kind: 'transient', retryAfterSec: 30 })
+      expect(account.accountError(rpc('PEER_FLOOD')).kind).toBe('conflict')
+      expect(account.accountError(rpc('SESSION_REVOKED')).kind).toBe('auth')
+      expect(account.accountError(rpc('USER_PRIVACY_RESTRICTED')).kind).toBe('blocked')
+    })
   })
 
   it('formato de WhatsApp a Telegram', () => {

@@ -50,9 +50,13 @@ export async function telegramCycle(tenantId: string, now = new Date(), opts: { 
 }
 
 async function tick(state: State) {
-  const bots = await prisma.telegramBot.findMany({ where: { status: 'CONNECTED', tenant: { isActive: true } }, select: { tenantId: true } })
+  // Empresas con el bot o la cuenta personal conectados.
+  const [bots, accounts] = await Promise.all([
+    prisma.telegramBot.findMany({ where: { status: 'CONNECTED', tenant: { isActive: true } }, select: { tenantId: true } }),
+    prisma.telegramAccount.findMany({ where: { status: 'CONNECTED', tenant: { isActive: true } }, select: { tenantId: true } }),
+  ])
   const now = Date.now()
-  for (const { tenantId } of bots) {
+  for (const tenantId of new Set([...bots, ...accounts].map((r) => r.tenantId))) {
     if (state.busy.has(tenantId)) continue
     let lock = state.locks.get(tenantId)
     if (!lock) {

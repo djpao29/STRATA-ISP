@@ -8,6 +8,7 @@ import { customerAddress, customerByAddress, isOptedOut } from './contacts'
 import { afterSend, inWindow, textHash, WaSendError } from './rules'
 import { getSession, getSettings, isLinked, logEvent, pauseSending } from './state'
 import { logAttempt } from '@/lib/tg/attempts'
+import { telegramReach } from '@/lib/tg/reach'
 
 /**
  * Cola de mensajes: un mensaje en cola es una fila de whatsapp_messages con estado QUEUED.
@@ -53,6 +54,7 @@ export async function enqueue(input: EnqueueInput, now = new Date()): Promise<En
   let name: string | null = null
   // Canal: WhatsApp salvo que la empresa use solo Telegram o que el cliente no tenga teléfono pero sí Telegram.
   let channel: MsgChannel = 'WHATSAPP'
+  let telegram = false
   if (input.conversationId) {
     const c = await prisma.waConversation.findFirst({ where: { id: input.conversationId, tenantId } })
     if (!c) return { ok: false, reason: 'La conversación no existe' }
@@ -66,15 +68,17 @@ export async function enqueue(input: EnqueueInput, now = new Date()): Promise<En
       : null
     if (!c) return { ok: false, reason: 'El cliente no existe' }
     const a = customerAddress(c, c.tenant.country)
-    const telegram = (await prisma.telegramLink.count({ where: { tenantId, customerId: c.id, active: true } })) > 0
+    // Telegram: por el bot si se vinculó, o por la cuenta de la empresa con su número.
+    telegram = !!(await telegramReach(tenantId, c.id, a))
+    const withTelegram = settings.channelMode === 'WHATSAPP_FIRST' || settings.channelMode === 'BOTH'
     if (settings.channelMode === 'TELEGRAM_ONLY') {
       if (!telegram) return { ok: false, reason: 'Sin Telegram vinculado (la empresa envía solo por Telegram)' }
       channel = 'TELEGRAM'
     } else if (!a || !isLinked(session)) {
       // Sin teléfono, o con WhatsApp sin vincular: si tiene Telegram (y se permite como alternativo), sale por ahí.
-      if (settings.channelMode === 'WHATSAPP_FIRST' && telegram) channel = 'TELEGRAM'
+      if (withTelegram && telegram) channel = 'TELEGRAM'
       else if (a) channel = 'WHATSAPP' // esperará a que se vincule WhatsApp
-      else return { ok: false, reason: settings.channelMode === 'WHATSAPP_FIRST' ? 'Sin teléfono válido ni Telegram vinculado' : 'Sin teléfono válido' }
+      else return { ok: false, reason: withTelegram ? 'Sin teléfono válido ni Telegram vinculado' : 'Sin teléfono válido' }
     }
     // Sin teléfono, la conversación del cliente se identifica por su ficha (solo se usa en Telegram).
     address = a ?? `tg:${c.id}`
@@ -125,6 +129,27 @@ export async function enqueue(input: EnqueueInput, now = new Date()): Promise<En
           createdAt: now,
         },
       })
+      // Modo «ambos canales»: el mismo aviso sale también por Telegram (una copia propia, con su clave de no duplicar).
+      if (settings.channelMode === 'BOTH' && channel === 'WHATSAPP' && telegram && kind !== 'REPLY') {
+        await tx.waMessage.create({
+          data: {
+            tenantId,
+            conversationId: conversation.id,
+            customerId,
+            kind,
+            status: 'QUEUED',
+            channel: 'TELEGRAM',
+            body,
+            dedupeKey: input.dedupeKey ? `${input.dedupeKey}#tg` : undefined,
+            automationId: input.automationId,
+            refId: input.refId,
+            scheduledAt,
+            expiresAt: m.expiresAt,
+            createdById: input.userId,
+            createdAt: now,
+          },
+        })
+      }
       return { ok: true as const, id: m.id }
     })
   } catch (e) {

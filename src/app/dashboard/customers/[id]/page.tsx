@@ -209,7 +209,7 @@ async function ChannelsPanel({ customerId, tenantId, canWrite, canWhatsApp, tz }
     prisma.telegramLink.findUnique({ where: { customerId } }),
     prisma.telegramBot.findUnique({ where: { tenantId }, select: { username: true, status: true } }),
   ])
-  const c = channels.get(customerId) ?? { whatsapp: false, telegram: false }
+  const c = channels.get(customerId) ?? { whatsapp: false, telegram: false, via: null }
   const [label, color] =
     c.whatsapp && c.telegram ? ['Ambos canales disponibles', 'bg-green-100 text-green-800'] : c.whatsapp ? ['WhatsApp disponible', 'bg-emerald-100 text-emerald-800'] : c.telegram ? ['Telegram disponible', 'bg-sky-100 text-sky-800'] : ['Ningún canal disponible', 'bg-gray-200 text-gray-700']
   return (
@@ -219,8 +219,10 @@ async function ChannelsPanel({ customerId, tenantId, canWrite, canWhatsApp, tz }
           <span>WhatsApp: {c.whatsapp ? <strong className="text-green-700">sí</strong> : <span className="text-gray-500">no (sin teléfono válido o pidió no recibir mensajes)</span>}</span>
           <span>
             Telegram:{' '}
-            {c.telegram ? (
-              <strong className="text-green-700">sí{link?.username ? ` (@${link.username})` : ''}, desde {formatDay(link!.linkedAt, tz)}</strong>
+            {c.via === 'bot' ? (
+              <strong className="text-green-700">sí, vinculado{link?.username ? ` (@${link.username})` : ''} desde {formatDay(link!.linkedAt, tz)}</strong>
+            ) : c.via === 'cuenta' ? (
+              <strong className="text-green-700">sí, por su número (cuenta de Telegram de la empresa)</strong>
             ) : link && !link.active ? (
               <span className="text-gray-500">desvinculado ({link.unlinkReason ?? '—'})</span>
             ) : (
@@ -228,10 +230,10 @@ async function ChannelsPanel({ customerId, tenantId, canWrite, canWhatsApp, tz }
             )}
           </span>
         </div>
-        {bot ? (
+        {bot && c.via !== 'cuenta' ? (
           <TelegramLinkControls customerId={customerId} linked={c.telegram} canSendWhatsApp={canWhatsApp && c.whatsapp} canWrite={canWrite} />
         ) : (
-          <p className="text-xs text-muted-foreground">Para vincular Telegram, conecta primero el bot en WhatsApp y Telegram › Telegram.</p>
+          c.via !== 'cuenta' && <p className="text-xs text-muted-foreground">Para escribirle por Telegram, conecta el bot o la cuenta en WhatsApp y Telegram › Telegram.</p>
         )}
       </div>
     </Panel>

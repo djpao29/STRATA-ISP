@@ -178,7 +178,8 @@ const skipCache = new Map<string, number>()
 export async function runAutomations(tenantId: string, now = new Date()) {
   const session = await getSession(tenantId)
   // Con WhatsApp sin vincular, los avisos pueden salir igual por Telegram si la empresa tiene el bot conectado.
-  const telegram = (await prisma.telegramBot.count({ where: { tenantId, status: 'CONNECTED' } })) > 0
+  const telegram =
+    (await prisma.telegramBot.count({ where: { tenantId, status: 'CONNECTED' } })) + (await prisma.telegramAccount.count({ where: { tenantId, status: 'CONNECTED' } })) > 0
   if ((!isLinked(session) && !telegram) || session.emergency) return { queued: 0, skipped: 0 }
   const tenant = await prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { timezone: true } })
   const cfg = await getSettings(tenantId)

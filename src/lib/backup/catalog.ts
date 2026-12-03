@@ -8,7 +8,7 @@ export type Tx = Prisma.TransactionClient
  * tuviera podría usar el número; además, la misma sesión abierta en dos servidores rompe la vinculación. En otro
  * servidor se vuelve a escanear el QR; conversaciones, plantillas, automatizaciones y ajustes sí se respaldan.
  */
-export const EXCLUDED = ['_prisma_migrations', 'job_locks', 'backup_records', 'backup_states', 'whatsapp_sessions', 'whatsapp_keys', 'telegram_bots']
+export const EXCLUDED = ['_prisma_migrations', 'job_locks', 'backup_records', 'backup_states', 'whatsapp_sessions', 'whatsapp_keys', 'telegram_bots', 'telegram_accounts']
 
 export type Table = {
   name: string

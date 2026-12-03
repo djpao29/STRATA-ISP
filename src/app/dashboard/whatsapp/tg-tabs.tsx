@@ -10,7 +10,7 @@ import type { CurrentUser } from '@/lib/session'
 import { formatDateTime } from '@/lib/format'
 import { telegramEnabled } from '@/lib/tg/engine'
 import { getSettings } from '@/lib/wa/state'
-import { ChannelSettingsForm, TelegramConnectForm } from './tg-forms'
+import { ChannelSettingsForm, TelegramAccountForms, TelegramAccountLogout, TelegramConnectForm } from './tg-forms'
 import { telegramCommand, unlinkTelegram } from './tg-actions'
 import { MESSAGE_STATUS } from './labels'
 
@@ -24,15 +24,83 @@ const OUTCOME: Record<AttemptOutcome, [string, string]> = {
 const CHANNEL = { WHATSAPP: 'WhatsApp', TELEGRAM: 'Telegram' } as const
 
 export async function TelegramTab({ user }: { user: CurrentUser }) {
-  const [bot, links] = await Promise.all([
+  const [account, peers, bot, links] = await Promise.all([
+    prisma.telegramAccount.findUnique({ where: { tenantId: user.tenantId } }),
+    prisma.telegramPeer.groupBy({ by: ['found'], where: { tenantId: user.tenantId }, _count: true }),
     prisma.telegramBot.findUnique({ where: { tenantId: user.tenantId } }),
     prisma.telegramLink.findMany({ where: { tenantId: user.tenantId }, orderBy: [{ active: 'desc' }, { linkedAt: 'desc' }], include: { customer: { select: { id: true, firstName: true, lastName: true } } } }),
   ])
   const active = links.filter((l) => l.active)
   const tz = user.tenant.timezone
   const state = !bot ? ['Sin configurar', 'bg-gray-100 text-gray-700'] : bot.status === 'CONNECTED' ? ['Conectado', 'bg-green-100 text-green-800'] : bot.status === 'ERROR' ? ['Error', 'bg-red-100 text-red-800'] : ['Desconectado', 'bg-gray-200 text-gray-800']
+  const accState = !account
+    ? ['Sin configurar', 'bg-gray-100 text-gray-700']
+    : ({
+        CONNECTED: ['Conectada', 'bg-green-100 text-green-800'],
+        WAITING_CODE: ['Esperando el código', 'bg-amber-100 text-amber-900'],
+        WAITING_PASSWORD: ['Esperando la contraseña', 'bg-amber-100 text-amber-900'],
+        ERROR: ['Error', 'bg-red-100 text-red-800'],
+        DISCONNECTED: ['Desconectada', 'bg-gray-200 text-gray-800'],
+      } as const)[account.status]
+  const found = peers.find((p) => p.found)?._count ?? 0
+  const missing = peers.find((p) => !p.found)?._count ?? 0
+  const isAdmin = user.role === 'ADMIN'
   return (
     <div className="space-y-6">
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            Cuenta de Telegram por número <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${accState[1]}`}>{accState[0]}</span>
+          </CardTitle>
+          <CardDescription>
+            Escribe a los clientes por su número de teléfono, sin que tengan que vincularse. Solo llega a quien tenga Telegram con ese mismo número y permita que lo
+            encuentren por él. Inicia sesión con la cuenta de Telegram de la empresa: necesitas su API ID y API hash (my.telegram.org › API development tools).
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            Telegram limita y puede bloquear las cuentas que escriben en masa a personas que no las tienen como contacto. Usa una cuenta solo para esto, empieza con
+            pocos mensajes y ritmo lento (Canales y reintentos). Si Telegram pide esperar, el sistema se detiene solo.
+          </p>
+          {account && (
+            <dl className="grid grid-cols-1 gap-2 rounded-md border bg-gray-50 p-3 text-sm sm:grid-cols-4">
+              <div>
+                <dt className="text-xs text-muted-foreground">Cuenta</dt>
+                <dd>
+                  +{account.phone}
+                  {account.username ? ` · @${account.username}` : ''}
+                  {account.name ? ` · ${account.name}` : ''}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted-foreground">Conectada desde</dt>
+                <dd>{account.connectedAt ? formatDateTime(account.connectedAt, tz) : '—'}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted-foreground">Clientes encontrados / sin Telegram</dt>
+                <dd>
+                  {found} / {missing}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted-foreground">Último envío</dt>
+                <dd>{account.lastSentAt ? formatDateTime(account.lastSentAt, tz) : '—'}</dd>
+              </div>
+              {account.floodUntil && account.floodUntil > new Date() && <div className="text-amber-800 sm:col-span-4">Telegram pidió esperar: no se envía por la cuenta hasta {formatDateTime(account.floodUntil, tz)}.</div>}
+              {account.lastError && <div className="text-red-700 sm:col-span-4">Último error: {account.lastError}</div>}
+            </dl>
+          )}
+          {isAdmin ? (
+            <div className="space-y-3">
+              <TelegramAccountForms status={account?.status ?? null} phone={account?.phone ?? null} />
+              {account && account.status !== 'DISCONNECTED' && <TelegramAccountLogout />}
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">Solo un administrador puede iniciar o cerrar la sesión de la cuenta.</p>
+          )}
+        </CardContent>
+      </Card>
+
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">

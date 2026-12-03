@@ -221,6 +221,8 @@ model Tenant {
   waEvents              WaEvent[]
   routerTunnels         RouterTunnel[]
   telegramBot           TelegramBot?
+  telegramAccount       TelegramAccount?
+  telegramPeers         TelegramPeer[]
   telegramLinks         TelegramLink[]
   telegramLinkCodes     TelegramLinkCode[]
   messageAttempts       MessageAttempt[]
@@ -308,6 +310,7 @@ model Customer {
   waConversations        WaConversation[]
   waMessages             WaMessage[]
   waOptOuts              WaOptOut[]
+  telegramPeer           TelegramPeer?
   telegramLink           TelegramLink?
   telegramLinkCodes      TelegramLinkCode[]
 
@@ -1594,6 +1597,10 @@ model WaSettings {
   autoRetry              Boolean     @default(true)
   tgMaxAttempts          Int         @default(3)
   tgRetryDelayMin        Int         @default(5)
+  /// Ritmo de la cuenta personal de Telegram (por número): Telegram bloquea las cuentas que escriben en masa.
+  tgAccountMinDelaySec   Int         @default(60)
+  tgAccountMaxPerHour    Int         @default(20)
+  tgAccountMaxPerDay     Int         @default(80)
   updatedAt              DateTime    @updatedAt
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
@@ -1697,8 +1704,10 @@ model WaMessage {
   fallback       Boolean         @default(false)
   /// Intentos por Telegram (los de WhatsApp están en `attempts`).
   tgAttempts     Int             @default(0)
-  /// Mensaje en Telegram (chat y número), cuando la Bot API lo aceptó.
+  /// Mensaje en Telegram (chat y número), cuando Telegram lo aceptó.
   tgMessageId    String?
+  /// Por dónde salió en Telegram: el bot (cliente vinculado) o la cuenta personal (por su número).
+  tgVia          String?
 
   tenant       Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   conversation WaConversation   @relation(fields: [conversationId], references: [id], onDelete: Cascade)
@@ -1862,6 +1871,8 @@ enum MsgChannel {
 enum ChannelMode {
   /// WhatsApp primero y Telegram como alternativo.
   WHATSAPP_FIRST
+  /// Cada aviso sale por WhatsApp y también por Telegram.
+  BOTH
   WHATSAPP_ONLY
   TELEGRAM_ONLY
 }
@@ -1960,4 +1971,61 @@ model MessageAttempt {
   @@index([messageId, at])
   @@index([tenantId, at])
   @@map("message_attempts")
+}
+
+enum TgAccountStatus {
+  DISCONNECTED
+  /// Se pidió el código: falta escribirlo.
+  WAITING_CODE
+  /// La cuenta tiene verificación en dos pasos: falta la contraseña.
+  WAITING_PASSWORD
+  CONNECTED
+  ERROR
+}
+
+/// Cuenta personal de Telegram de la empresa (inicio de sesión por número), para escribir a los clientes por su
+/// teléfono sin que tengan que vincularse. Es del SERVIDOR: no se respalda (la misma sesión en dos servidores se cierra).
+model TelegramAccount {
+  tenantId      String          @id
+  apiId         Int
+  apiHashEnc    String
+  /// Número de la cuenta, solo dígitos con código de país.
+  phone         String
+  /// Sesión de Telegram cifrada (con ella no hace falta volver a iniciar sesión).
+  sessionEnc    String?
+  phoneCodeHash String?
+  status        TgAccountStatus @default(DISCONNECTED)
+  userId        String?
+  username      String?
+  name          String?
+  lastError     String?
+  /// Telegram pidió esperar (FLOOD_WAIT) o limitó la cuenta: no se envía hasta esta hora.
+  floodUntil    DateTime?
+  nextSendAt    DateTime?
+  lastSentAt    DateTime?
+  connectedAt   DateTime?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@map("telegram_accounts")
+}
+
+/// Resultado de buscar en Telegram el teléfono de un cliente desde la cuenta personal (se guarda para no repetir la búsqueda).
+model TelegramPeer {
+  customerId    String   @id
+  tenantId      String
+  /// Teléfono buscado; si el cliente cambia de teléfono se vuelve a buscar.
+  phone         String
+  found         Boolean
+  userIdEnc     String?
+  accessHashEnc String?
+  checkedAt     DateTime @default(now())
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@map("telegram_peers")
 }

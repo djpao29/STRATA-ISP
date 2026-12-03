@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { audit } from '@/lib/audit'
 import { decrypt, encrypt } from '@/lib/crypto'
 import { customerAddress } from '@/lib/wa/contacts'
+import { telegramReach } from './reach'
 import { deleteWebhook, getMe, getUpdates, sendMessage, TgError, TOKEN_RE, type TgUpdate } from './api'
 
 /** Huella del chat para buscarlo sin guardar el número de chat en claro. */
@@ -151,15 +152,19 @@ export async function pollBot(tenantId: string) {
   }
 }
 
-/** Por qué canales se le puede escribir a un cliente. */
+/** Por qué canales se le puede escribir a un cliente (Telegram: por el bot o por su número con la cuenta). */
 export async function customerChannels(tenantId: string, customerIds: string[]) {
-  const [customers, links, optouts, tenant] = await Promise.all([
+  const [customers, optouts, tenant] = await Promise.all([
     prisma.customer.findMany({ where: { tenantId, id: { in: customerIds } }, select: { id: true, phone: true, phone2: true } }),
-    prisma.telegramLink.findMany({ where: { tenantId, customerId: { in: customerIds }, active: true }, select: { customerId: true } }),
     prisma.waOptOut.findMany({ where: { tenantId, customerId: { in: customerIds } }, select: { customerId: true } }),
     prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { country: true } }),
   ])
-  const tg = new Set(links.map((l) => l.customerId))
   const out = new Set(optouts.map((o) => o.customerId))
-  return new Map(customers.map((c) => [c.id, { whatsapp: !!customerAddress(c, tenant.country) && !out.has(c.id), telegram: tg.has(c.id) && !out.has(c.id) }]))
+  const result = new Map<string, { whatsapp: boolean; telegram: boolean; via: 'bot' | 'cuenta' | null }>()
+  for (const c of customers) {
+    const phone = customerAddress(c, tenant.country)
+    const via = out.has(c.id) ? null : await telegramReach(tenantId, c.id, phone)
+    result.set(c.id, { whatsapp: !!phone && !out.has(c.id), telegram: !!via, via })
+  }
+  return result
 }

@@ -140,7 +140,8 @@ async function parseAudience(tenantId: string, raw: unknown): Promise<Audience> 
 async function requireLinked(tenantId: string) {
   if (isLinked(await getSession(tenantId))) return
   if (await prisma.telegramBot.count({ where: { tenantId, status: 'CONNECTED' } })) return
-  throw new Error('Primero vincula el número en «Conexión QR» o conecta el bot de Telegram.')
+  if (await prisma.telegramAccount.count({ where: { tenantId, status: 'CONNECTED' } })) return
+  throw new Error('Primero vincula el número en «Conexión QR» o conecta Telegram (bot o cuenta).')
 }
 
 function schedule(value: string | undefined, tz: string) {
@@ -165,7 +166,7 @@ async function waiting(tenantId: string, scheduled?: Date, messageId?: string) {
   if (messageId && (await prisma.waMessage.count({ where: { id: messageId, channel: 'TELEGRAM' } }))) return '. Sale por Telegram'
   const block = await queueBlock(tenantId)
   if (!block) return ''
-  const tg = (await prisma.telegramBot.count({ where: { tenantId, status: 'CONNECTED' } })) > 0
+  const tg = (await prisma.telegramBot.count({ where: { tenantId, status: 'CONNECTED' } })) + (await prisma.telegramAccount.count({ where: { tenantId, status: 'CONNECTED' } })) > 0
   return `. Por WhatsApp todavía no sale — ${block}${tg ? '. Los clientes con Telegram vinculado lo recibirán por Telegram si WhatsApp no puede' : ''}`
 }
 

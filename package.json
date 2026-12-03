@@ -47,6 +47,7 @@
     "ssh2": "^1.17.0",
     "tailwind-merge": "^2.2.0",
     "tailwindcss-animate": "^1.0.7",
+    "telegram": "2.26.22",
     "tsx": "^4.19.0",
     "yauzl": "^3.4.0",
     "yazl": "^3.3.1",
