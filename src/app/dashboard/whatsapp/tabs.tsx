@@ -336,6 +336,7 @@ export async function QueueTab({ user, page }: { user: CurrentUser; page: number
             <td>{MESSAGE_KIND[m.kind]}</td>
             <td>
               <Badge status={m.status} />
+              {m.channel === 'TELEGRAM' && <div className="mt-1 text-[11px] font-medium text-sky-700">{m.fallback ? 'Por Telegram (alternativo)' : 'Por Telegram'}</div>}
               {m.attempts > 0 && <div className="text-xs text-muted-foreground">Intento {m.attempts}</div>}
               {m.error && <div className="max-w-xs !whitespace-normal text-xs text-red-700">{m.error}</div>}
             </td>
@@ -406,6 +407,7 @@ export async function HistoryTab({ user, page, q, status }: { user: CurrentUser;
             </td>
             <td>
               <Badge status={m.status} />
+              {m.channel === 'TELEGRAM' && <div className="mt-1 text-[11px] font-medium text-sky-700">{m.fallback ? 'Por Telegram (alternativo)' : 'Por Telegram'}</div>}
               {m.readAt ? <div className="text-xs text-muted-foreground">{formatDateTime(m.readAt, tz)}</div> : m.deliveredAt ? <div className="text-xs text-muted-foreground">{formatDateTime(m.deliveredAt, tz)}</div> : null}
               {m.error && <div className="max-w-xs !whitespace-normal text-xs text-red-700">{m.error}</div>}
             </td>

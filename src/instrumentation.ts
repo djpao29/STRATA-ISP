@@ -16,6 +16,9 @@ export async function register() {
     // WhatsApp por QR: reconecta las sesiones vinculadas y procesa la cola de mensajes.
     const { startWhatsApp } = await import('@/lib/wa/engine')
     startWhatsApp()
+    // Telegram: vinculación de clientes, envío alternativo cuando WhatsApp no puede y su propia cola.
+    const { startTelegram } = await import('@/lib/tg/engine')
+    startTelegram()
     // Túneles WireGuard de los routers registrados por QR: los restaura tras un reinicio y lee su estado.
     const { startTunnels } = await import('@/lib/wg/tunnels')
     startTunnels()

@@ -220,6 +220,10 @@ model Tenant {
   waOptOuts             WaOptOut[]
   waEvents              WaEvent[]
   routerTunnels         RouterTunnel[]
+  telegramBot           TelegramBot?
+  telegramLinks         TelegramLink[]
+  telegramLinkCodes     TelegramLinkCode[]
+  messageAttempts       MessageAttempt[]
 
   @@map("tenants")
 }
@@ -304,6 +308,8 @@ model Customer {
   waConversations        WaConversation[]
   waMessages             WaMessage[]
   waOptOuts              WaOptOut[]
+  telegramLink           TelegramLink?
+  telegramLinkCodes      TelegramLinkCode[]
 
   @@unique([tenantId, cedula])
   @@unique([tenantId, code])
@@ -1553,30 +1559,42 @@ model WaKey {
 }
 
 model WaSettings {
-  tenantId        String   @id
-  minDelaySec     Int      @default(20)
-  maxDelaySec     Int      @default(60)
-  randomDelay     Boolean  @default(true)
-  batchSize       Int      @default(20)
-  batchPauseMin   Int      @default(10)
+  tenantId               String      @id
+  minDelaySec            Int         @default(20)
+  maxDelaySec            Int         @default(60)
+  randomDelay            Boolean     @default(true)
+  batchSize              Int         @default(20)
+  batchPauseMin          Int         @default(10)
   /// Horario permitido, en minutos desde medianoche (hora de la empresa).
-  startMinute     Int      @default(480)
-  endMinute       Int      @default(1200)
+  startMinute            Int         @default(480)
+  endMinute              Int         @default(1200)
   /// Días permitidos: 0 domingo … 6 sábado.
-  days            Int[]    @default([1, 2, 3, 4, 5, 6])
-  maxPerHour      Int      @default(60)
-  maxPerDay       Int      @default(300)
-  replyDelaySec   Int      @default(3)
-  maxAttempts     Int      @default(3)
-  retryDelayMin   Int      @default(5)
-  autoPauseErrors Int      @default(5)
-  duplicateHours  Int      @default(24)
-  expireHours     Int      @default(48)
+  days                   Int[]       @default([1, 2, 3, 4, 5, 6])
+  maxPerHour             Int         @default(60)
+  maxPerDay              Int         @default(300)
+  replyDelaySec          Int         @default(3)
+  maxAttempts            Int         @default(3)
+  retryDelayMin          Int         @default(5)
+  autoPauseErrors        Int         @default(5)
+  duplicateHours         Int         @default(24)
+  expireHours            Int         @default(48)
   /// Palabras que, escritas por el cliente, lo excluyen de los envíos.
-  optOutKeywords  String   @default("BAJA,STOP,NO MOLESTAR,CANCELAR MENSAJES")
+  optOutKeywords         String      @default("BAJA,STOP,NO MOLESTAR,CANCELAR MENSAJES")
   /// Guardar también conversaciones con números que no son clientes.
-  storeUnknown    Boolean  @default(true)
-  updatedAt       DateTime @updatedAt
+  storeUnknown           Boolean     @default(true)
+  // ── Canales ─────────────────────────────────────────────────────────────────
+  channelMode            ChannelMode @default(WHATSAPP_FIRST)
+  /// Si WhatsApp no puede, enviar por Telegram a quien lo tenga vinculado.
+  fallbackEnabled        Boolean     @default(true)
+  /// Minutos que un mensaje puede esperar sin salir (WhatsApp desconectado o en pausa) antes de ir por Telegram. 0 = no.
+  fallbackStuckMin       Int         @default(60)
+  /// Minutos sin confirmación de entrega de WhatsApp para enviarlo también por Telegram. 0 = nunca (evita duplicados).
+  fallbackUndeliveredMin Int         @default(0)
+  /// Reintentar solos los errores pasajeros (en ambos canales).
+  autoRetry              Boolean     @default(true)
+  tgMaxAttempts          Int         @default(3)
+  tgRetryDelayMin        Int         @default(5)
+  updatedAt              DateTime    @updatedAt
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
@@ -1673,16 +1691,26 @@ model WaMessage {
   deliveredAt    DateTime?
   readAt         DateTime?
   failedAt       DateTime?
+  /// Canal por el que sale (o salió). Empieza en WhatsApp salvo que el cliente solo tenga Telegram.
+  channel        MsgChannel      @default(WHATSAPP)
+  /// Salió por el canal alternativo (Telegram) porque WhatsApp no pudo.
+  fallback       Boolean         @default(false)
+  /// Intentos por Telegram (los de WhatsApp están en `attempts`).
+  tgAttempts     Int             @default(0)
+  /// Mensaje en Telegram (chat y número), cuando la Bot API lo aceptó.
+  tgMessageId    String?
 
-  tenant       Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  conversation WaConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  customer     Customer?      @relation(fields: [customerId], references: [id], onDelete: SetNull)
-  automation   WaAutomation?  @relation(fields: [automationId], references: [id], onDelete: SetNull)
-  createdBy    User?          @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  tenant       Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversation WaConversation   @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  customer     Customer?        @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  automation   WaAutomation?    @relation(fields: [automationId], references: [id], onDelete: SetNull)
+  attemptLog   MessageAttempt[]
+  createdBy    User?            @relation(fields: [createdById], references: [id], onDelete: SetNull)
 
   @@unique([tenantId, waId])
   @@unique([tenantId, dedupeKey])
   @@index([tenantId, status, scheduledAt])
+  @@index([tenantId, channel, status])
   @@index([tenantId, createdAt])
   @@index([conversationId, createdAt])
   @@map("whatsapp_messages")
@@ -1824,4 +1852,112 @@ model RouterTunnel {
   @@index([tenantId, peerPublicKey])
   @@index([publicKey])
   @@map("router_tunnels")
+}
+
+enum MsgChannel {
+  WHATSAPP
+  TELEGRAM
+}
+
+enum ChannelMode {
+  /// WhatsApp primero y Telegram como alternativo.
+  WHATSAPP_FIRST
+  WHATSAPP_ONLY
+  TELEGRAM_ONLY
+}
+
+enum TgStatus {
+  CONNECTED
+  DISCONNECTED
+  ERROR
+}
+
+/// Bot de Telegram de la empresa (Bot API). El token va cifrado. Es del SERVIDOR: no se respalda, porque el mismo
+/// bot leyendo mensajes desde dos servidores se quitan las actualizaciones entre sí.
+model TelegramBot {
+  tenantId     String    @id
+  tokenEnc     String
+  botId        String
+  username     String
+  name         String
+  status       TgStatus  @default(CONNECTED)
+  lastError    String?
+  /// Siguiente actualización a pedir (getUpdates offset).
+  updateOffset BigInt    @default(0)
+  connectedAt  DateTime  @default(now())
+  lastPollAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@map("telegram_bots")
+}
+
+/// Telegram de un cliente: se vincula cuando el cliente abre su enlace y pulsa «Iniciar» en el bot.
+model TelegramLink {
+  id           String    @id @default(cuid())
+  tenantId     String
+  customerId   String    @unique
+  /// Chat del cliente con el bot, cifrado, y su huella para buscarlo sin descifrar.
+  chatIdEnc    String
+  chatHash     String
+  username     String?
+  name         String?
+  active       Boolean   @default(true)
+  linkedAt     DateTime  @default(now())
+  unlinkedAt   DateTime?
+  /// Motivo de la desvinculación (el cliente escribió /stop, bloqueó el bot, o lo hizo la empresa).
+  unlinkReason String?
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, chatHash])
+  @@map("telegram_links")
+}
+
+/// Código de un solo uso para vincular: va en el enlace t.me/<bot>?start=<código>.
+model TelegramLinkCode {
+  code       String    @id
+  tenantId   String
+  customerId String
+  expiresAt  DateTime
+  usedAt     DateTime?
+  createdAt  DateTime  @default(now())
+
+  tenant   Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId])
+  @@map("telegram_link_codes")
+}
+
+enum AttemptOutcome {
+  /// El proveedor aceptó el mensaje (no es lo mismo que entregado).
+  ACCEPTED
+  /// Error pasajero: se reintenta.
+  RETRY
+  FAILED
+  /// Pasó al canal alternativo.
+  FALLBACK
+  SKIPPED
+}
+
+/// Historial de cada intento de envío, por canal.
+model MessageAttempt {
+  id        String         @id @default(cuid())
+  tenantId  String
+  messageId String
+  channel   MsgChannel
+  outcome   AttemptOutcome
+  error     String?
+  at        DateTime       @default(now())
+
+  tenant  Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  message WaMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([messageId, at])
+  @@index([tenantId, at])
+  @@map("message_attempts")
 }

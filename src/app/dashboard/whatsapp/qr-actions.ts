@@ -133,9 +133,14 @@ async function parseAudience(tenantId: string, raw: unknown): Promise<Audience> 
   return { type: 'zone', zoneId: a.zoneId }
 }
 
-/** Sin vincular no se encola: quedaría esperando y saldría sin que nadie lo recuerde. */
+/**
+ * Sin ningún canal no se encola: quedaría esperando y saldría sin que nadie lo recuerde.
+ * Con WhatsApp sin vincular basta el bot de Telegram conectado (sale por ahí a quien lo tenga).
+ */
 async function requireLinked(tenantId: string) {
-  if (!isLinked(await getSession(tenantId))) throw new Error('Primero vincula el número en «Conexión QR».')
+  if (isLinked(await getSession(tenantId))) return
+  if (await prisma.telegramBot.count({ where: { tenantId, status: 'CONNECTED' } })) return
+  throw new Error('Primero vincula el número en «Conexión QR» o conecta el bot de Telegram.')
 }
 
 function schedule(value: string | undefined, tz: string) {
@@ -154,10 +159,14 @@ function checkManual(body: string) {
 }
 
 /** Si la cola está detenida, el aviso dice por qué: «en cola» a secas parece enviado. */
-async function waiting(tenantId: string, scheduled?: Date) {
+async function waiting(tenantId: string, scheduled?: Date, messageId?: string) {
   if (scheduled) return ''
+  // Un mensaje que va por Telegram no depende de WhatsApp.
+  if (messageId && (await prisma.waMessage.count({ where: { id: messageId, channel: 'TELEGRAM' } }))) return '. Sale por Telegram'
   const block = await queueBlock(tenantId)
-  return block ? `. Todavía no sale — ${block}` : ''
+  if (!block) return ''
+  const tg = (await prisma.telegramBot.count({ where: { tenantId, status: 'CONNECTED' } })) > 0
+  return `. Por WhatsApp todavía no sale — ${block}${tg ? '. Los clientes con Telegram vinculado lo recibirán por Telegram si WhatsApp no puede' : ''}`
 }
 
 /** Responder en una conversación. */
@@ -186,7 +195,7 @@ export async function sendOne(_: ActionState, f: FormData) {
       userId: user.id,
     })
     if (!r.ok) throw new Error(r.reason + '.')
-    return { message: `Mensaje en cola${await waiting(user.tenantId, schedule(data.scheduledAt, user.tenant.timezone))}`, entityId: r.id }
+    return { message: `Mensaje en cola${await waiting(user.tenantId, schedule(data.scheduledAt, user.tenant.timezone), r.id)}`, entityId: r.id }
   })
 }
 

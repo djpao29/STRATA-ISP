@@ -40,6 +40,9 @@ export const TABS = [
   ['cola', 'Cola de mensajes'],
   ['historial', 'Historial'],
   ['estadisticas', 'Estadísticas y errores'],
+  ['telegram', 'Telegram'],
+  ['canales', 'Canales y reintentos'],
+  ['monitoreo', 'Monitoreo de envíos'],
 ] as const
 
 export type Tab = (typeof TABS)[number][0]

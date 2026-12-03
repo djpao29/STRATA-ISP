@@ -1,12 +1,13 @@
 import { randomBytes } from 'crypto'
-import { Prisma, type WaMessage, type WaMessageKind } from '@prisma/client'
+import { Prisma, type MsgChannel, type WaMessage, type WaMessageKind } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { audit } from '@/lib/audit'
 import { todayIn } from '@/lib/dates'
 import { pauseInfo } from '@/lib/backup/pause'
 import { customerAddress, customerByAddress, isOptedOut } from './contacts'
 import { afterSend, inWindow, textHash, WaSendError } from './rules'
-import { getSession, getSettings, logEvent, pauseSending } from './state'
+import { getSession, getSettings, isLinked, logEvent, pauseSending } from './state'
+import { logAttempt } from '@/lib/tg/attempts'
 
 /**
  * Cola de mensajes: un mensaje en cola es una fila de whatsapp_messages con estado QUEUED.
@@ -50,6 +51,8 @@ export async function enqueue(input: EnqueueInput, now = new Date()): Promise<En
   let address: string
   let customerId: string | null = null
   let name: string | null = null
+  // Canal: WhatsApp salvo que la empresa use solo Telegram o que el cliente no tenga teléfono pero sí Telegram.
+  let channel: MsgChannel = 'WHATSAPP'
   if (input.conversationId) {
     const c = await prisma.waConversation.findFirst({ where: { id: input.conversationId, tenantId } })
     if (!c) return { ok: false, reason: 'La conversación no existe' }
@@ -63,8 +66,18 @@ export async function enqueue(input: EnqueueInput, now = new Date()): Promise<En
       : null
     if (!c) return { ok: false, reason: 'El cliente no existe' }
     const a = customerAddress(c, c.tenant.country)
-    if (!a) return { ok: false, reason: 'Sin teléfono válido' }
-    address = a
+    const telegram = (await prisma.telegramLink.count({ where: { tenantId, customerId: c.id, active: true } })) > 0
+    if (settings.channelMode === 'TELEGRAM_ONLY') {
+      if (!telegram) return { ok: false, reason: 'Sin Telegram vinculado (la empresa envía solo por Telegram)' }
+      channel = 'TELEGRAM'
+    } else if (!a || !isLinked(session)) {
+      // Sin teléfono, o con WhatsApp sin vincular: si tiene Telegram (y se permite como alternativo), sale por ahí.
+      if (settings.channelMode === 'WHATSAPP_FIRST' && telegram) channel = 'TELEGRAM'
+      else if (a) channel = 'WHATSAPP' // esperará a que se vincule WhatsApp
+      else return { ok: false, reason: settings.channelMode === 'WHATSAPP_FIRST' ? 'Sin teléfono válido ni Telegram vinculado' : 'Sin teléfono válido' }
+    }
+    // Sin teléfono, la conversación del cliente se identifica por su ficha (solo se usa en Telegram).
+    address = a ?? `tg:${c.id}`
     customerId = c.id
     name = `${c.firstName} ${c.lastName}`
   }
@@ -101,6 +114,7 @@ export async function enqueue(input: EnqueueInput, now = new Date()): Promise<En
           customerId,
           kind,
           status: 'QUEUED',
+          channel,
           body,
           dedupeKey: input.dedupeKey,
           automationId: input.automationId,
@@ -150,8 +164,8 @@ async function sentCounts(tenantId: string, timeZone: string, now: Date) {
   return { hour, day: recent.filter((m) => m.claimedAt && todayIn(timeZone, m.claimedAt).getTime() === today.getTime()).length }
 }
 
-/** Justo antes de enviar: ¿el aviso sigue siendo cierto? (no recordar una factura ya pagada, etc.). */
-async function stillValid(m: WaMessage): Promise<string | null> {
+/** Justo antes de enviar: ¿el aviso sigue siendo cierto? (no recordar una factura ya pagada, etc.). También lo usa Telegram. */
+export async function stillValid(m: WaMessage): Promise<string | null> {
   if (m.kind === 'REPLY') return null
   if (m.kind !== 'AUTOMATION') return null
   const a = m.automationId ? await prisma.waAutomation.findUnique({ where: { id: m.automationId } }) : null
@@ -198,7 +212,8 @@ export async function processNext(tenantId: string, transport: Transport, opts: 
   const cfg = await getSettings(tenantId)
   if (session.emergency || session.paused || session.status !== 'CONNECTED' || (await pauseInfo(tenantId))) return { idle: block ?? 'bloqueado' }
 
-  const ready = { tenantId, status: 'QUEUED' as const, scheduledAt: { lte: now }, OR: [{ expiresAt: null }, { expiresAt: { gte: now } }] }
+  // Solo los de WhatsApp: los que van (o pasaron) a Telegram los envía su propio motor.
+  const ready = { tenantId, channel: 'WHATSAPP' as const, status: 'QUEUED' as const, scheduledAt: { lte: now }, OR: [{ expiresAt: null }, { expiresAt: { gte: now } }] }
   // Las respuestas a clientes que escribieron no esperan el horario ni las tandas, solo un intervalo corto.
   const replyOk = !session.lastSentAt || now.getTime() - session.lastSentAt.getTime() >= cfg.replyDelaySec * 1000
   let m = replyOk ? await prisma.waMessage.findFirst({ where: { ...ready, kind: 'REPLY' }, orderBy: { createdAt: 'asc' } }) : null
@@ -215,6 +230,7 @@ export async function processNext(tenantId: string, transport: Transport, opts: 
 
   const discard = async (reason: string): Promise<Step> => {
     await prisma.waMessage.updateMany({ where: { id: m!.id, status: 'SENDING' }, data: { status: 'CANCELLED', error: reason, failedAt: clock() } })
+    await logAttempt(tenantId, m!.id, 'WHATSAPP', 'SKIPPED', reason)
     return { skipped: reason }
   }
   const invalid = await stillValid(m)
@@ -244,16 +260,19 @@ export async function processNext(tenantId: string, transport: Transport, opts: 
     await prisma.waMessage.updateMany({ where: { id: m.id, sentAt: null }, data: { sentAt: done, error: null } })
     await prisma.waConversation.update({ where: { id: conv.id }, data: { lastText: m.body.slice(0, 200), lastAt: done } })
     await prisma.waSession.update({ where: { tenantId }, data: { consecutiveErrors: 0 } })
+    // Aceptado por WhatsApp; la entrega se confirma aparte (DELIVERED/READ) cuando llega el acuse.
+    await logAttempt(tenantId, m.id, 'WHATSAPP', 'ACCEPTED')
     return { sent: m.id }
   } catch (e) {
     const err = e instanceof WaSendError ? e : new WaSendError('transient', e instanceof Error ? e.message : 'Error desconocido')
-    const retry = err.kind === 'transient' && attempts < cfg.maxAttempts
+    const retry = err.kind === 'transient' && cfg.autoRetry && attempts < cfg.maxAttempts
     await prisma.waMessage.updateMany({
       where: { id: m.id, status: 'SENDING' },
       data: retry
         ? { status: 'QUEUED', error: err.message.slice(0, 300), scheduledAt: new Date(clock().getTime() + cfg.retryDelayMin * attempts * 60_000) }
         : { status: 'FAILED', error: err.message.slice(0, 300), failedAt: clock() },
     })
+    await logAttempt(tenantId, m.id, 'WHATSAPP', retry ? 'RETRY' : 'FAILED', err.message)
     await registerFailure(tenantId, err)
     return retry ? { retry: err.message } : { failed: err.message }
   }

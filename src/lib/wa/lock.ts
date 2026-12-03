@@ -12,9 +12,11 @@ export class TenantLock {
   private readonly name: string
   constructor(
     tenantId: string,
-    private readonly owner: string = randomUUID()
+    private readonly owner: string = randomUUID(),
+    /** Qué se bloquea: la conexión de WhatsApp (por defecto) o el bot de Telegram. */
+    kind: 'whatsapp' | 'telegram' = 'whatsapp'
   ) {
-    this.name = `whatsapp:${tenantId}`
+    this.name = `${kind}:${tenantId}`
   }
 
   /** Toma o renueva el bloqueo. */

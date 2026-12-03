@@ -37,6 +37,8 @@ import { localNow as localNowIn } from '@/lib/dates'
 import { cycleInfo, lastCycleStart, nextCycleStart } from '@/lib/zones/cycle'
 import { formatCustomerCode } from '@/lib/zones/billing'
 import { getOltSettings } from '@/lib/olt/service'
+import { customerChannels } from '@/lib/tg/bot'
+import { TelegramLinkControls } from '../../whatsapp/tg-forms'
 import { OnuStatus, RxPower, pon, AUTH_LABEL } from '../../olt/shared'
 
 const SECTIONS = [
@@ -175,7 +177,12 @@ export default async function CustomerDetailPage({
         </aside>
 
         <div className="min-w-0 space-y-4">
-          {section === 'general' && <GeneralSection back={back} customerId={customer.id} tenantId={user.tenantId} canWrite={canWrite} tz={tz} />}
+          {section === 'general' && (
+            <div className="space-y-4">
+              <ChannelsPanel customerId={customer.id} tenantId={user.tenantId} canWrite={canWrite} canWhatsApp={can(user.role, 'whatsapp')} tz={tz} />
+              <GeneralSection back={back} customerId={customer.id} tenantId={user.tenantId} canWrite={canWrite} tz={tz} />
+            </div>
+          )}
           {section === 'servicios' && <ServicesSection customerId={customer.id} tenantId={user.tenantId} role={user.role} canWrite={canWrite} currency={currency} tz={tz} />}
           {section === 'facturas' && <InvoicesSection customerId={customer.id} canBill={can(user.role, 'billing')} currency={currency} />}
           {section === 'promesas' && <PromisesSection customerId={customer.id} canFinance={can(user.role, 'finance')} currency={currency} tz={tz} />}
@@ -193,6 +200,42 @@ function paymentScore(rows: Array<{ dueDate: Date; paidDate: Date | null }>) {
   if (rows.length === 0) return null
   const onTime = rows.filter((r) => r.paidDate && r.paidDate.getTime() <= r.dueDate.getTime() + 86_400_000 - 1).length
   return Math.round((onTime / rows.length) * 100)
+}
+
+/** Por dónde le llegan los avisos: WhatsApp, Telegram, ambos o ninguno; y su vinculación de Telegram. */
+async function ChannelsPanel({ customerId, tenantId, canWrite, canWhatsApp, tz }: { customerId: string; tenantId: string; canWrite: boolean; canWhatsApp: boolean; tz: string }) {
+  const [channels, link, bot] = await Promise.all([
+    customerChannels(tenantId, [customerId]),
+    prisma.telegramLink.findUnique({ where: { customerId } }),
+    prisma.telegramBot.findUnique({ where: { tenantId }, select: { username: true, status: true } }),
+  ])
+  const c = channels.get(customerId) ?? { whatsapp: false, telegram: false }
+  const [label, color] =
+    c.whatsapp && c.telegram ? ['Ambos canales disponibles', 'bg-green-100 text-green-800'] : c.whatsapp ? ['WhatsApp disponible', 'bg-emerald-100 text-emerald-800'] : c.telegram ? ['Telegram disponible', 'bg-sky-100 text-sky-800'] : ['Ningún canal disponible', 'bg-gray-200 text-gray-700']
+  return (
+    <Panel title="Canales de aviso" action={<span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${color}`}>{label}</span>}>
+      <div className="space-y-3 text-sm">
+        <div className="flex flex-wrap gap-4">
+          <span>WhatsApp: {c.whatsapp ? <strong className="text-green-700">sí</strong> : <span className="text-gray-500">no (sin teléfono válido o pidió no recibir mensajes)</span>}</span>
+          <span>
+            Telegram:{' '}
+            {c.telegram ? (
+              <strong className="text-green-700">sí{link?.username ? ` (@${link.username})` : ''}, desde {formatDay(link!.linkedAt, tz)}</strong>
+            ) : link && !link.active ? (
+              <span className="text-gray-500">desvinculado ({link.unlinkReason ?? '—'})</span>
+            ) : (
+              <span className="text-gray-500">no vinculado</span>
+            )}
+          </span>
+        </div>
+        {bot ? (
+          <TelegramLinkControls customerId={customerId} linked={c.telegram} canSendWhatsApp={canWhatsApp && c.whatsapp} canWrite={canWrite} />
+        ) : (
+          <p className="text-xs text-muted-foreground">Para vincular Telegram, conecta primero el bot en WhatsApp y Telegram › Telegram.</p>
+        )}
+      </div>
+    </Panel>
+  )
 }
 
 function Panel({ title, action, children }: { title: string; action?: React.ReactNode; children: React.ReactNode }) {
