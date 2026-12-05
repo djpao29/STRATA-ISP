@@ -1,7 +1,8 @@
 import { Prisma, type InvoiceStatus } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { nextInvoiceNumber } from '@/lib/billing'
-import { localInputToInstant } from '@/lib/dates'
+import { localInputToInstant, localNow, todayIn } from '@/lib/dates'
+import { shouldSuspend, zoneSuspendDate } from '@/lib/zones/cycle'
 
 /**
  * Corrección masiva de facturas: eliminar las emitidas por error y volver a generarlas en el mes correcto.
@@ -184,8 +185,13 @@ export type RegenerateOptions = {
   month: string
   /** Fecha límite de pago "AAAA-MM-DD". */
   dueDate: string
-  /** Fecha de corte "AAAA-MM-DD" (opcional: sin ella, estas facturas no cortan el servicio). */
+  /** Fecha de corte "AAAA-MM-DD" cuando `suspendMode` es 'date'. */
   suspendDate?: string | null
+  /**
+   * Corte: 'zone' = según la zona de cada cliente (día de corte de su zona desde la fecha límite); 'date' = la fecha
+   * indicada; 'none' = sin corte (esas facturas nunca cortan el servicio). Por omisión: 'date' si hay fecha, si no 'none'.
+   */
+  suspendMode?: SuspendMode
   /** Monto: el de la factura elegida, o el precio actual de sus planes activos. */
   amount: 'same' | 'plan'
   /** Eliminar primero las facturas elegidas que no tienen pagos. */
@@ -201,13 +207,22 @@ const day = (v: string, what: string) => {
   return new Date(`${v}T00:00:00.000Z`)
 }
 
+export type SuspendMode = 'zone' | 'date' | 'none'
+
 function readOptions(o: RegenerateOptions) {
   const range = monthRange(o.month)
   const due = day(o.dueDate, 'Fecha límite de pago')
-  const suspend = o.suspendDate ? day(o.suspendDate, 'Fecha de corte') : null
+  const mode: SuspendMode = o.suspendMode ?? (o.suspendDate ? 'date' : 'none')
+  if (mode === 'date' && !o.suspendDate) throw new Error('Elige la fecha de corte.')
+  const suspend = mode === 'date' ? day(o.suspendDate!, 'Fecha de corte') : null
   if (due < range.start) throw new Error('La fecha límite de pago no puede ser anterior al mes que se factura.')
   if (suspend && suspend < due) throw new Error('La fecha de corte no puede ser anterior a la fecha límite de pago.')
-  return { range, due, suspend }
+  return { range, due, suspend, mode }
+}
+
+/** Zonas de la empresa por id (para calcular la fecha de corte de cada cliente). */
+async function zonesById(tx: Tx | typeof prisma, tenantId: string) {
+  return new Map((await tx.zone.findMany({ where: { tenantId }, select: { id: true, name: true, suspendDay: true, suspendHour: true, suspendAfterInvoices: true, autoSuspend: true } })).map((z) => [z.id, z]))
 }
 
 /** Lo que haría la regeneración, sin escribir nada: sirve para la vista previa y para ejecutarla igual. */
@@ -300,9 +315,12 @@ export async function previewRegenerate(tenant: Tenant, target: InvoiceTarget, o
 }
 
 export async function regenerateInvoices(user: { id: string }, tenant: Tenant, target: InvoiceTarget, o: RegenerateOptions) {
-  const { range, due, suspend } = readOptions(o)
+  const { range, due, suspend, mode } = readOptions(o)
   const rows = await selectedInvoices(tenant, target)
   const description = `Servicio de internet ${range.label}`
+  const zones = await zonesById(prisma, tenant.id)
+  // Fecha de corte de cada factura nueva: la indicada, la de la zona del cliente o ninguna.
+  const cutFor = (zoneId: string | null) => (mode === 'date' ? suspend : mode === 'zone' && zoneId && zones.get(zoneId) ? zoneSuspendDate(zones.get(zoneId)!, due) : null)
   return prisma.$transaction(async (tx) => {
     // 1) Las pagadas que se pidió mover: solo cambian concepto, periodo y fecha límite (monto y pagos intactos).
     let moved = 0
@@ -335,7 +353,7 @@ export async function regenerateInvoices(user: { id: string }, tenant: Tenant, t
           periodStart: range.start,
           periodEnd: range.end,
           dueDate: due,
-          suspendDate: suspend,
+          suspendDate: cutFor(c.zoneId),
           silent: !o.notify,
         },
         select: { number: true },
@@ -351,6 +369,7 @@ export async function regenerateInvoices(user: { id: string }, tenant: Tenant, t
         details: {
           month: o.month,
           dueDate: o.dueDate,
+          suspendMode: mode,
           suspendDate: o.suspendDate ?? null,
           amount: o.amount,
           notify: o.notify,
@@ -386,3 +405,120 @@ export async function invoiceMonths(tenant: Tenant) {
   return rows.map((r) => ({ ym: r.ym, label: monthRange(r.ym).label, count: Number(r.n) }))
 }
 
+
+// ── Cambiar fechas (límite de pago y corte) ─────────────────────────────────
+
+export type DatesOptions = {
+  /** Nueva fecha límite de pago "AAAA-MM-DD"; vacía = no cambiarla. */
+  dueDate?: string | null
+  /** Corte: 'keep' = no cambiarlo; 'zone' = según la zona de cada cliente; 'date' = la fecha indicada; 'none' = quitarlo. */
+  suspend: 'keep' | SuspendMode
+  suspendDate?: string | null
+}
+
+type DatesPlan = Array<{ id: string; number: string; customerId: string; name: string; due: Date; cut: Date | null }>
+
+/** Calcula las fechas nuevas de las facturas sin pagar elegidas (las pagadas o anuladas no se tocan). */
+async function planDates(tenant: Tenant, target: InvoiceTarget, o: DatesOptions) {
+  const rows = await selectedInvoices(tenant, target)
+  const newDue = o.dueDate ? day(o.dueDate, 'Fecha límite de pago') : null
+  if (o.suspend === 'date' && !o.suspendDate) throw new Error('Elige la fecha de corte.')
+  const fixedCut = o.suspend === 'date' ? day(o.suspendDate!, 'Fecha de corte') : null
+  if (!newDue && o.suspend === 'keep') throw new Error('No hay nada que cambiar: elige una fecha límite o una opción de corte.')
+  const open = rows.filter((i) => i.status === 'PENDING' || i.status === 'OVERDUE')
+  const current = await prisma.invoice.findMany({ where: { id: { in: open.map((i) => i.id) } }, select: { id: true, dueDate: true, suspendDate: true } })
+  const byId = new Map(current.map((c) => [c.id, c]))
+  const zones = await zonesById(prisma, tenant.id)
+  const noZone: string[] = []
+  const plan: DatesPlan = open.map((i) => {
+    const cur = byId.get(i.id)!
+    const due = newDue ?? cur.dueDate
+    let cut = cur.suspendDate
+    if (o.suspend === 'none') cut = null
+    else if (o.suspend === 'date') cut = fixedCut
+    else if (o.suspend === 'zone') {
+      const z = i.customer.zoneId ? zones.get(i.customer.zoneId) : undefined
+      cut = z ? zoneSuspendDate(z, due) : null
+      if (!z) noZone.push(customerName(i))
+    }
+    return { id: i.id, number: i.number, customerId: i.customerId, name: customerName(i), due, cut }
+  })
+  const bad = plan.find((p) => p.cut && p.cut < p.due)
+  if (bad) throw new Error(`La fecha de corte no puede ser anterior a la fecha límite de pago (factura ${bad.number}).`)
+  return { rows, plan, zones, noZone, excluded: rows.length - open.length }
+}
+
+/**
+ * Clientes a los que el corte automático cortaría en el próximo minuto con estas fechas: activos, de una zona con
+ * corte automático, no exentos, sin promesa de pago vigente y con su fecha de corte (y la hora de su zona) cumplida.
+ */
+async function immediateCuts(tenant: Tenant, plan: DatesPlan, zones: Awaited<ReturnType<typeof zonesById>>, now = new Date()) {
+  const ids = [...new Set(plan.map((p) => p.customerId))]
+  const local = localNow(tenant.timezone, now)
+  const today = todayIn(tenant.timezone, now)
+  const customers = await prisma.customer.findMany({
+    where: { id: { in: ids }, status: 'ACTIVE', suspendExempt: false, zoneId: { not: null } },
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      zoneId: true,
+      paymentPromises: { where: { status: 'ACTIVE', promisedDate: { gte: today } }, select: { id: true } },
+      invoices: { where: { status: { in: ['PENDING', 'OVERDUE'] } }, select: { id: true, status: true, suspendDate: true } },
+    },
+  })
+  const changed = new Map(plan.map((p) => [p.id, p.cut]))
+  const out: string[] = []
+  for (const c of customers) {
+    const z = zones.get(c.zoneId!)
+    if (!z?.autoSuspend || c.paymentPromises.length) continue
+    const invoices = c.invoices.map((i) => ({ status: i.status, suspendDate: changed.has(i.id) ? changed.get(i.id)! : i.suspendDate }))
+    if (shouldSuspend(invoices, z.suspendHour, z.suspendAfterInvoices, local)) out.push(`${c.firstName} ${c.lastName}`.trim())
+  }
+  return out
+}
+
+export async function previewDates(tenant: Tenant, target: InvoiceTarget, o: DatesOptions) {
+  const p = await planDates(tenant, target, o)
+  const cuts = await immediateCuts(tenant, p.plan, p.zones)
+  const withCut = p.plan.filter((x) => x.cut)
+  const firstCut = withCut.map((x) => x.cut!.getTime()).sort((a, b) => a - b)[0]
+  return {
+    selected: p.rows.length,
+    change: p.plan.length,
+    excluded: p.excluded,
+    withCut: withCut.length,
+    withoutCut: p.plan.length - withCut.length,
+    firstCut: firstCut ? new Date(firstCut).toISOString().slice(0, 10) : null,
+    noZone: p.noZone.length,
+    immediateCuts: cuts.length,
+    immediateSample: cuts.slice(0, 12),
+  }
+}
+
+/** Aplica las fechas (en una transacción) y lo deja en la auditoría. No corta a nadie: eso lo hace el corte automático. */
+export async function changeDates(user: { id: string }, tenant: Tenant, target: InvoiceTarget, o: DatesOptions, opts: { acceptImmediateCuts: boolean }) {
+  const p = await planDates(tenant, target, o)
+  const cuts = await immediateCuts(tenant, p.plan, p.zones)
+  if (cuts.length && !opts.acceptImmediateCuts) throw new Error(`Con estas fechas se cortaría enseguida a ${cuts.length} cliente(s). Confírmalo para continuar.`)
+  const today = todayIn(tenant.timezone)
+  await prisma.$transaction(async (tx) => {
+    for (const x of p.plan) {
+      await tx.invoice.updateMany({
+        where: { id: x.id, status: { in: ['PENDING', 'OVERDUE'] } },
+        // Si la nueva fecha límite todavía no llegó, una vencida vuelve a «pendiente».
+        data: { dueDate: x.due, suspendDate: x.cut, ...(x.due >= today ? { status: 'PENDING' } : {}) },
+      })
+    }
+    await tx.auditLog.create({
+      data: {
+        tenantId: tenant.id,
+        userId: user.id,
+        action: 'invoice.bulk_dates',
+        entity: 'Invoice',
+        details: { ...o, changed: p.plan.length, excluded: p.excluded, immediateCuts: cuts.length, numbers: p.plan.map((x) => x.number) } as Prisma.InputJsonValue,
+      },
+    })
+  }, TX)
+  return { changed: p.plan.length, excluded: p.excluded, immediateCuts: cuts.length, noZone: p.noZone.length }
+}

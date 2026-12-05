@@ -14,6 +14,7 @@ import { rosGet, rosRequest, RouterOSError } from '@/lib/mikrotik/client'
 import { removeServiceFromRouter } from '@/lib/mikrotik/remove-service'
 import { can } from '@/lib/permissions'
 import { invoiceMonthWhere, monthRange } from '@/lib/invoice-bulk'
+import { zoneSuspendDate } from '@/lib/zones/cycle'
 
 /** Tope por acción masiva, para que una sola corrida no se alargue demasiado. */
 const MAX_BULK = 1000
@@ -90,6 +91,9 @@ const invoiceInput = z.object({
   dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha inválida'),
   mode: z.enum(['plan', 'fixed']),
   amount: z.coerce.number().positive('El monto debe ser mayor que 0').max(1_000_000).optional(),
+  /** Corte: según la zona de cada cliente (por defecto), una fecha, o ninguno. */
+  suspend: z.enum(['zone', 'date', 'none']).default('zone'),
+  suspendDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Fecha de corte inválida').nullable().optional(),
 })
 
 /**
@@ -107,6 +111,17 @@ export async function bulkInvoice(target: BulkTarget, input: z.input<typeof invo
       select: { customerId: true, plan: { select: { price: true } } },
     })
     const dueDate = new Date(`${d.dueDate}T00:00:00.000Z`)
+    if (d.suspend === 'date' && !d.suspendDate) throw new Error('Elige la fecha de corte.')
+    const fixedCut = d.suspend === 'date' ? new Date(`${d.suspendDate}T00:00:00.000Z`) : null
+    if (fixedCut && fixedCut < dueDate) throw new Error('La fecha de corte no puede ser anterior a la fecha límite de pago.')
+    const zoneOf = new Map(
+      (await prisma.customer.findMany({ where: { id: { in: customers.map((c) => c.id) } }, select: { id: true, zone: { select: { suspendDay: true } } } })).map((c) => [c.id, c.zone])
+    )
+    const cutFor = (customerId: string) => {
+      if (d.suspend === 'date') return fixedCut
+      const z = d.suspend === 'zone' ? zoneOf.get(customerId) : null
+      return z ? zoneSuspendDate(z, dueDate) : null
+    }
     const range = monthRange(d.month)
     if (dueDate < range.start) throw new Error('La fecha de vencimiento no puede ser anterior al mes que se factura.')
     const tz = user.tenant.timezone
@@ -136,7 +151,7 @@ export async function bulkInvoice(target: BulkTarget, input: z.input<typeof invo
       try {
         const inv = await prisma.$transaction(async (tx) =>
           tx.invoice.create({
-            data: { customerId: c.id, tenantId: user.tenantId, description: d.description, amount, dueDate, periodStart: range.start, periodEnd: range.end, number: await nextInvoiceNumber(tx, user.tenantId) },
+            data: { customerId: c.id, tenantId: user.tenantId, description: d.description, amount, dueDate, suspendDate: cutFor(c.id), periodStart: range.start, periodEnd: range.end, number: await nextInvoiceNumber(tx, user.tenantId) },
           })
         )
         await audit({ tenantId: user.tenantId, userId: user.id, action: 'invoice.create', entity: 'Invoice', entityId: inv.id, details: { number: inv.number, bulk: true } })

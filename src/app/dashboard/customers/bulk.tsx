@@ -456,7 +456,7 @@ function InvoiceDialog(p: {
   count: number
   busy: boolean
   onClose: () => void
-  onConfirm: (d: { month: string; description: string; dueDate: string; mode: 'plan' | 'fixed'; amount?: number }) => void
+  onConfirm: (d: { month: string; description: string; dueDate: string; mode: 'plan' | 'fixed'; amount?: number; suspend: 'zone' | 'date' | 'none'; suspendDate: string | null }) => void
 }) {
   // Sin valores por adelantado: el mes y el vencimiento se eligen a propósito (así no se factura el mes equivocado).
   const [month, setMonth] = useState('')
@@ -470,6 +470,8 @@ function InvoiceDialog(p: {
     setDescription(`Servicio de internet ${label}`)
   }
   const [mode, setMode] = useState<'plan' | 'fixed'>('plan')
+  const [suspend, setSuspend] = useState<'zone' | 'date' | 'none'>('zone')
+  const [cutDate, setCutDate] = useState('')
   const [amount, setAmount] = useState('')
   return (
     <Modal open={p.open} onClose={p.onClose} title={`Generar factura a ${p.count} cliente(s)`}>
@@ -496,6 +498,19 @@ function InvoiceDialog(p: {
             {mode === 'fixed' && <input type="number" min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} className="h-8 w-28 rounded-md border px-2" aria-label="Monto" />}
           </label>
         </fieldset>
+        <fieldset className="space-y-1">
+          <legend className="text-gray-700">Fecha de corte</legend>
+          <label className="flex items-center gap-2">
+            <input type="radio" checked={suspend === 'zone'} onChange={() => setSuspend('zone')} /> Según la zona de cada cliente (su día y hora de corte)
+          </label>
+          <label className="flex flex-wrap items-center gap-2">
+            <input type="radio" checked={suspend === 'date'} onChange={() => setSuspend('date')} /> Esta fecha:
+            <input type="date" value={cutDate} onChange={(e) => (setSuspend('date'), setCutDate(e.target.value))} className="h-8 rounded-md border px-2" aria-label="Fecha de corte" />
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="radio" checked={suspend === 'none'} onChange={() => setSuspend('none')} /> Sin corte (estas facturas nunca cortan el servicio)
+          </label>
+        </fieldset>
         <p className="text-xs text-gray-500">
           Se crea una factura por cliente. No se crea si ya tiene factura de ese mes, ni si no tiene un plan activo con precio; se te avisa de ambos.
         </p>
@@ -506,8 +521,8 @@ function InvoiceDialog(p: {
           <Button
             type="button"
             className="bg-sky-600 text-white hover:bg-sky-700"
-            disabled={p.busy || !month || !description.trim() || !dueDate || (mode === 'fixed' && !(Number(amount) > 0))}
-            onClick={() => p.onConfirm({ month, description, dueDate, mode, amount: mode === 'fixed' ? Number(amount) : undefined })}
+            disabled={p.busy || !month || !description.trim() || !dueDate || (mode === 'fixed' && !(Number(amount) > 0)) || (suspend === 'date' && !cutDate)}
+            onClick={() => p.onConfirm({ month, description, dueDate, mode, amount: mode === 'fixed' ? Number(amount) : undefined, suspend, suspendDate: suspend === 'date' ? cutDate : null })}
           >
             {p.busy && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
             Generar facturas

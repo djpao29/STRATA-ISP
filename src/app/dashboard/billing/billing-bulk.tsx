@@ -3,12 +3,12 @@
 import { createContext, useContext, useEffect, useMemo, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'react-hot-toast'
-import { Loader2, RefreshCw, Trash2 } from 'lucide-react'
+import { CalendarClock, Loader2, RefreshCw, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Modal } from '@/components/ui/modal'
 import { cn } from '@/lib/utils'
-import { bulkDeleteInvoices, bulkRegenerateInvoices, previewBulkDelete, previewBulkRegenerate } from './bulk-actions'
-import type { InvoiceTarget, RegenerateOptions } from '@/lib/invoice-bulk'
+import { bulkChangeDates, bulkDeleteInvoices, bulkRegenerateInvoices, previewBulkDates, previewBulkDelete, previewBulkRegenerate } from './bulk-actions'
+import type { DatesOptions, InvoiceTarget, RegenerateOptions } from '@/lib/invoice-bulk'
 
 type Ctx = { selected: Set<string>; all: boolean; pageIds: string[]; toggle: (id: string) => void; togglePage: () => void; setAll: (v: boolean) => void; clear: () => void }
 const Selection = createContext<Ctx | null>(null)
@@ -79,7 +79,7 @@ type Result = { tone: 'ok' | 'warn'; title: string; lines: string[] }
 /** Barra de la lista de facturas: cuántas hay elegidas, eliminar y volver a generar. */
 export function InvoiceBulkBar({ total, filter, monthLabel, currency }: { total: number; filter: string; monthLabel: string | null; currency: string }) {
   const { selected, all, pageIds, setAll, clear } = useSel()
-  const [dialog, setDialog] = useState<null | 'delete' | 'regen'>(null)
+  const [dialog, setDialog] = useState<null | 'delete' | 'regen' | 'dates'>(null)
   const [result, setResult] = useState<Result | null>(null)
   const count = all ? total : selected.size
   const target: InvoiceTarget = all ? { filter } : { ids: [...selected] }
@@ -96,6 +96,9 @@ export function InvoiceBulkBar({ total, filter, monthLabel, currency }: { total:
         </Button>
         <Button type="button" size="sm" className="bg-sky-600 text-white hover:bg-sky-700" disabled={!count} onClick={() => setDialog('regen')}>
           <RefreshCw className="mr-1 h-4 w-4" /> Volver a generar…
+        </Button>
+        <Button type="button" size="sm" variant="outline" disabled={!count} onClick={() => setDialog('dates')}>
+          <CalendarClock className="mr-1 h-4 w-4" /> Cambiar fechas…
         </Button>
         {count > 0 && (
           <button type="button" onClick={clear} className="text-xs text-gray-500 underline hover:text-gray-800">
@@ -140,6 +143,7 @@ export function InvoiceBulkBar({ total, filter, monthLabel, currency }: { total:
         </div>
       )}
       <DeleteDialog open={dialog === 'delete'} target={target} currency={currency} onClose={() => setDialog(null)} onDone={(r) => (setResult(r), setDialog(null), clear())} />
+      <DatesDialog open={dialog === 'dates'} target={target} onClose={() => setDialog(null)} onDone={(r) => (setResult(r), setDialog(null), clear())} />
       <RegenerateDialog open={dialog === 'regen'} target={target} currency={currency} onClose={() => setDialog(null)} onDone={(r) => (setResult(r), setDialog(null), clear())} />
     </div>
   )
@@ -234,6 +238,7 @@ function RegenerateDialog({ open, target, currency, onClose, onDone }: { open: b
     month: previousMonth(),
     dueDate: '',
     suspendDate: null,
+    suspendMode: 'zone',
     amount: 'same',
     deleteSelected: true,
     moveWithPayments: true,
@@ -245,7 +250,7 @@ function RegenerateDialog({ open, target, currency, onClose, onDone }: { open: b
   const [saving, startSaving] = useTransition()
   const key = JSON.stringify(target)
   const optKey = JSON.stringify(opts)
-  const ready = !!opts.month && !!opts.dueDate
+  const ready = !!opts.month && !!opts.dueDate && (opts.suspendMode !== 'date' || !!opts.suspendDate)
   const set = <K extends keyof RegenerateOptions>(k: K, v: RegenerateOptions[K]) => setOpts((o) => ({ ...o, [k]: v }))
 
   useEffect(() => {
@@ -290,7 +295,7 @@ function RegenerateDialog({ open, target, currency, onClose, onDone }: { open: b
     <Modal open={open} onClose={onClose} title="Volver a generar facturas" className="max-w-xl">
       <div className="space-y-3 p-5 text-sm">
         <p className="text-gray-600">Para los clientes de las facturas seleccionadas. Un cliente que ya tiene factura de ese mes no recibe otra.</p>
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2">
           <label className="block">
             <span className="text-gray-700">Mes que se factura</span>
             <input type="month" value={opts.month} onChange={(e) => set('month', e.target.value)} className="mt-1 h-10 w-full rounded-md border px-2" />
@@ -299,11 +304,13 @@ function RegenerateDialog({ open, target, currency, onClose, onDone }: { open: b
             <span className="text-gray-700">Fecha límite de pago</span>
             <input type="date" value={opts.dueDate} onChange={(e) => set('dueDate', e.target.value)} className="mt-1 h-10 w-full rounded-md border px-2" />
           </label>
-          <label className="block">
-            <span className="text-gray-700">Fecha de corte (opcional)</span>
-            <input type="date" value={opts.suspendDate ?? ''} onChange={(e) => set('suspendDate', e.target.value || null)} className="mt-1 h-10 w-full rounded-md border px-2" />
-          </label>
         </div>
+        <CutChoice
+          mode={opts.suspendMode ?? 'zone'}
+          date={opts.suspendDate ?? ''}
+          onMode={(m) => set('suspendMode', m)}
+          onDate={(d) => set('suspendDate', d || null)}
+        />
         <fieldset className="space-y-1">
           <legend className="text-gray-700">Monto de cada factura</legend>
           <label className="flex items-center gap-2">
@@ -369,6 +376,152 @@ function RegenerateDialog({ open, target, currency, onClose, onDone }: { open: b
           <Button type="button" className="bg-sky-600 text-white hover:bg-sky-700" disabled={!preview || loading || saving || (!preview.create && !preview.move && !preview.delete)} onClick={run}>
             {saving && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
             Confirmar
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+/** Cómo se fija la fecha de corte: según la zona de cada cliente (recomendado), una fecha, o sin corte. */
+function CutChoice({ mode, date, onMode, onDate, keep }: { mode: string; date: string; onMode: (m: never) => void; onDate: (d: string) => void; keep?: boolean }) {
+  return (
+    <fieldset className="space-y-1">
+      <legend className="text-gray-700">Fecha de corte</legend>
+      {keep && (
+        <label className="flex items-center gap-2">
+          <input type="radio" checked={mode === 'keep'} onChange={() => onMode('keep' as never)} /> No cambiarla
+        </label>
+      )}
+      <label className="flex items-center gap-2">
+        <input type="radio" checked={mode === 'zone'} onChange={() => onMode('zone' as never)} /> Según la zona de cada cliente (su día y hora de corte)
+      </label>
+      <label className="flex flex-wrap items-center gap-2">
+        <input type="radio" checked={mode === 'date'} onChange={() => onMode('date' as never)} /> Esta fecha:
+        <input type="date" value={date} onChange={(e) => (onMode('date' as never), onDate(e.target.value))} className="h-8 rounded-md border px-2" aria-label="Fecha de corte" />
+        <span className="text-xs text-gray-500">(a la hora de corte de la zona de cada cliente)</span>
+      </label>
+      <label className="flex items-center gap-2">
+        <input type="radio" checked={mode === 'none'} onChange={() => onMode('none' as never)} /> Sin corte (estas facturas nunca cortan el servicio)
+      </label>
+    </fieldset>
+  )
+}
+
+type DatesPreview = Extract<Awaited<ReturnType<typeof previewBulkDates>>, { ok: true }>
+
+/** Cambiar la fecha límite de pago y la fecha de corte de las facturas sin pagar elegidas. */
+function DatesDialog({ open, target, onClose, onDone }: { open: boolean; target: InvoiceTarget; onClose: () => void; onDone: (r: Result) => void }) {
+  const router = useRouter()
+  const [opts, setOpts] = useState<DatesOptions>({ dueDate: null, suspend: 'zone', suspendDate: null })
+  const [accept, setAccept] = useState(false)
+  const [preview, setPreview] = useState<DatesPreview | null>(null)
+  const [error, setError] = useState('')
+  const [loading, startLoading] = useTransition()
+  const [saving, startSaving] = useTransition()
+  const key = JSON.stringify(target)
+  const optKey = JSON.stringify(opts)
+  const ready = (opts.suspend !== 'date' || !!opts.suspendDate) && (opts.suspend !== 'keep' || !!opts.dueDate)
+
+  useEffect(() => {
+    setAccept(false)
+    if (!open || !ready) {
+      setPreview(null)
+      return
+    }
+    setError('')
+    const t = setTimeout(
+      () =>
+        startLoading(async () => {
+          const r = await previewBulkDates(JSON.parse(key), JSON.parse(optKey))
+          if ('error' in r) {
+            setError(r.error)
+            setPreview(null)
+          } else setPreview(r)
+        }),
+      250
+    )
+    return () => clearTimeout(t)
+  }, [open, key, optKey, ready])
+
+  const run = () =>
+    startSaving(async () => {
+      const r = await bulkChangeDates(JSON.parse(key), opts, accept)
+      if ('error' in r) return void toast.error(r.error)
+      toast.success(`Fechas cambiadas en ${r.changed} factura(s)`)
+      onDone({
+        tone: r.excluded || r.noZone ? 'warn' : 'ok',
+        title: `Fechas cambiadas en ${r.changed} factura(s).`,
+        lines: [
+          ...(r.immediateCuts ? [`El corte automático cortará en el próximo minuto a ${r.immediateCuts} cliente(s).`] : []),
+          ...(r.excluded ? [`${r.excluded} pagada(s) o anulada(s) no se tocaron.`] : []),
+          ...(r.noZone ? [`${r.noZone} cliente(s) sin zona quedaron sin fecha de corte.`] : []),
+        ],
+      })
+      router.refresh()
+    })
+
+  return (
+    <Modal open={open} onClose={onClose} title="Cambiar fechas de las facturas" className="max-w-xl">
+      <div className="space-y-3 p-5 text-sm">
+        <p className="text-gray-600">Solo se cambian las que están sin pagar. El monto, los pagos y el resto de la factura no cambian.</p>
+        <label className="block">
+          <span className="text-gray-700">Nueva fecha límite de pago (vacía = no cambiarla)</span>
+          <input
+            type="date"
+            value={opts.dueDate ?? ''}
+            onChange={(e) => setOpts((o) => ({ ...o, dueDate: e.target.value || null }))}
+            className="mt-1 h-10 w-full rounded-md border px-2"
+          />
+        </label>
+        <CutChoice
+          keep
+          mode={opts.suspend}
+          date={opts.suspendDate ?? ''}
+          onMode={(m) => setOpts((o) => ({ ...o, suspend: m }))}
+          onDate={(d) => setOpts((o) => ({ ...o, suspendDate: d || null }))}
+        />
+        {loading && (
+          <p className="flex items-center gap-2 text-gray-600">
+            <Loader2 className="h-4 w-4 animate-spin" /> Calculando…
+          </p>
+        )}
+        {error && <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-red-700">{error}</p>}
+        {preview && !loading && (
+          <div className="space-y-2">
+            <div className="rounded-md border border-sky-200 bg-sky-50 px-3 py-2 text-sky-900">
+              <p>
+                Se cambian <strong>{preview.change}</strong> de {preview.selected} factura(s){preview.excluded ? ` (${preview.excluded} pagadas o anuladas no se tocan)` : ''}.
+              </p>
+              <p>
+                {preview.withCut} quedan con fecha de corte{preview.firstCut ? ` (la primera, ${preview.firstCut})` : ''}; {preview.withoutCut} sin corte
+                {preview.noZone ? `, de ellas ${preview.noZone} porque el cliente no tiene zona` : ''}.
+              </p>
+            </div>
+            {preview.immediateCuts > 0 ? (
+              <div className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-red-800">
+                <p className="font-semibold">Con estas fechas, el corte automático cortará en el próximo minuto a {preview.immediateCuts} cliente(s).</p>
+                <p className="text-xs">
+                  {preview.immediateSample.join(', ')}
+                  {preview.immediateCuts > preview.immediateSample.length ? '…' : ''}
+                </p>
+                <label className="mt-2 flex items-start gap-2">
+                  <input type="checkbox" className="mt-0.5" checked={accept} onChange={(e) => setAccept(e.target.checked)} />
+                  <span>Entiendo que se les cortará el servicio enseguida.</span>
+                </label>
+              </div>
+            ) : (
+              <p className="text-xs text-green-800">Con estas fechas no se corta a nadie ahora; el corte llegará en su fecha y hora.</p>
+            )}
+          </div>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
+            Cancelar
+          </Button>
+          <Button type="button" className="bg-sky-600 text-white hover:bg-sky-700" disabled={!preview || loading || saving || !preview.change || (preview.immediateCuts > 0 && !accept)} onClick={run}>
+            {saving && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}
+            Cambiar fechas
           </Button>
         </div>
       </div>

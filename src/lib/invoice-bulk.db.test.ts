@@ -297,4 +297,69 @@ describe.skipIf(!enabled)('Facturas: eliminar y volver a generar', async () => {
     expect(inv.periodStart?.toISOString()).toBe('2026-11-01T00:00:00.000Z')
     expect(await customers.bulkInvoice({ ids: [c.id] }, { ...input, month: '' })).toMatchObject({ ok: false })
   })
+
+  describe('fechas de corte', () => {
+    const ymd = (d: Date) => d.toISOString().slice(0, 10)
+    const yesterday = ymd(new Date(Date.now() - 2 * 86_400_000))
+    const later = ymd(new Date(Date.now() + 10 * 86_400_000))
+
+    it('según la zona: Zona 30 corta el día 5; una pagada no se toca; vencida con nuevo límite vuelve a pendiente', async () => {
+      const a = await customer('Corte')
+      const b = await customer('Pagada')
+      const ia = await invoice(a.id)
+      await prisma.invoice.update({ where: { id: ia.id }, data: { status: 'OVERDUE', dueDate: new Date('2026-11-30T00:00:00Z') } })
+      const ib = await invoice(b.id)
+      await pay(ib.id, b.id, 1000)
+      const target = { ids: [ia.id, ib.id] }
+      const opts = { dueDate: later, suspend: 'zone' as const }
+      const p = await lib.previewDates(tenant, target, opts)
+      expect(p).toMatchObject({ selected: 2, change: 1, excluded: 1, withCut: 1, immediateCuts: 0 })
+      await lib.changeDates(admin, tenant, target, opts, { acceptImmediateCuts: false })
+      const after = await prisma.invoice.findUniqueOrThrow({ where: { id: ia.id } })
+      // Zona 30 (corte día 5): primer día 5 en o después del nuevo límite.
+      const due = new Date(`${later}T00:00:00Z`)
+      const expected = due.getUTCDate() <= 5 ? new Date(Date.UTC(due.getUTCFullYear(), due.getUTCMonth(), 5)) : new Date(Date.UTC(due.getUTCFullYear(), due.getUTCMonth() + 1, 5))
+      expect([ymd(after.dueDate), after.suspendDate && ymd(after.suspendDate), after.status]).toEqual([later, ymd(expected), 'PENDING'])
+      expect((await prisma.invoice.findUniqueOrThrow({ where: { id: ib.id } })).suspendDate).toBeNull()
+      expect(await prisma.auditLog.count({ where: { tenantId: T, action: 'invoice.bulk_dates' } })).toBe(1)
+    })
+
+    it('si cortaría enseguida, avisa con los nombres y exige confirmarlo', async () => {
+      const a = await customer('Moroso')
+      const ia = await invoice(a.id)
+      const opts = { dueDate: yesterday, suspend: 'date' as const, suspendDate: yesterday }
+      const p = await lib.previewDates(tenant, { ids: [ia.id] }, opts)
+      expect(p).toMatchObject({ immediateCuts: 1, immediateSample: ['Moroso Prueba'] })
+      expect(await actions.bulkChangeDates({ ids: [ia.id] }, opts, false)).toMatchObject({ error: expect.stringMatching(/cortaría enseguida a 1/) })
+      expect((await prisma.invoice.findUniqueOrThrow({ where: { id: ia.id } })).suspendDate).toBeNull()
+      expect(await actions.bulkChangeDates({ ids: [ia.id] }, opts, true)).toMatchObject({ ok: true, changed: 1, immediateCuts: 1 })
+      // Con promesa de pago vigente o exento, no cuenta como corte inmediato.
+      await prisma.customer.update({ where: { id: a.id }, data: { suspendExempt: true } })
+      expect((await lib.previewDates(tenant, { ids: [ia.id] }, opts)).immediateCuts).toBe(0)
+    })
+
+    it('quitar el corte y validar fechas', async () => {
+      const a = await customer('Sin')
+      const ia = await invoice(a.id)
+      await lib.changeDates(admin, tenant, { ids: [ia.id] }, { suspend: 'date', suspendDate: later }, { acceptImmediateCuts: false })
+      await lib.changeDates(admin, tenant, { ids: [ia.id] }, { suspend: 'none' }, { acceptImmediateCuts: false })
+      expect((await prisma.invoice.findUniqueOrThrow({ where: { id: ia.id } })).suspendDate).toBeNull()
+      expect(await actions.previewBulkDates({ ids: [ia.id] }, { suspend: 'keep' })).toMatchObject({ error: expect.stringMatching(/nada que cambiar/) })
+      expect(await actions.previewBulkDates({ ids: [ia.id] }, { dueDate: later, suspend: 'date', suspendDate: yesterday })).toMatchObject({ error: expect.stringMatching(/anterior/) })
+    })
+
+    it('volver a generar y «Generar factura» ponen el corte de la zona por defecto', async () => {
+      const a = await customer('Regen')
+      const ia = await invoice(a.id)
+      await lib.regenerateInvoices(admin, tenant, { ids: [ia.id] }, opts({ suspendMode: 'zone' }))
+      const r = await prisma.invoice.findFirstOrThrow({ where: { tenantId: T, customerId: a.id } })
+      expect(r.suspendDate?.toISOString()).toBe('2026-12-05T00:00:00.000Z') // Zona 30, límite 5-dic → corte 5-dic
+      const b = await customer('Lista2')
+      await customers.bulkInvoice({ ids: [b.id] }, { month: '2026-11', description: 'x', dueDate: '2026-12-05', mode: 'plan' })
+      expect((await prisma.invoice.findFirstOrThrow({ where: { customerId: b.id } })).suspendDate?.toISOString()).toBe('2026-12-05T00:00:00.000Z')
+      const c = await customer('SinCorte')
+      await customers.bulkInvoice({ ids: [c.id] }, { month: '2026-11', description: 'x', dueDate: '2026-12-05', mode: 'plan', suspend: 'none' })
+      expect((await prisma.invoice.findFirstOrThrow({ where: { customerId: c.id } })).suspendDate).toBeNull()
+    })
+  })
 })

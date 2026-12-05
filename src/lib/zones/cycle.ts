@@ -70,6 +70,14 @@ export function cycleInfo(rules: ZoneRules, cycleDate: Date): CycleInfo {
   }
 }
 
+/**
+ * Fecha de corte de una factura según la zona del cliente: el primer «día de corte» de la zona en o después de su
+ * fecha límite de pago (Zona 30, límite 5-dic → corte 5-dic; Zona 15, límite 5-dic → corte 20-dic).
+ */
+export function zoneSuspendDate(zone: Pick<ZoneRules, 'suspendDay'>, dueDate: Date) {
+  return onOrAfter(dueDate, zone.suspendDay)
+}
+
 /** Último ciclo cuya hora de facturación ya llegó (el que corresponde facturar ahora). */
 export function lastCycleStart(rules: ZoneRules, localNow: Date) {
   const y = localNow.getUTCFullYear()
