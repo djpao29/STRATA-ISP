@@ -120,6 +120,15 @@ export function shouldSuspend(
   return due.length >= Math.max(1, minInvoices)
 }
 
+/**
+ * Tras una promesa de pago incumplida, el corte no llega a medianoche: espera a la hora de corte de la zona del día
+ * siguiente a la fecha prometida (promesa hasta el 10 y corte a las 13 → se corta el 11 a las 13:00).
+ * Devuelve el momento (hora local expresada en UTC, como `localNow`) desde el que ya se puede cortar.
+ */
+export function cutAfterBrokenPromise(promisedDate: Date, suspendHour: number) {
+  return new Date(promisedDate.getTime() + DAY + suspendHour * HOUR)
+}
+
 export function validateRules(r: { invoiceDay: number; dueDay: number; suspendDay: number; invoiceHour: number; suspendHour: number }) {
   const errors: Record<string, string> = {}
   const day = (v: number) => Number.isInteger(v) && v >= 1 && v <= 31

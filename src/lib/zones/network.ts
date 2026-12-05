@@ -6,7 +6,7 @@ import { localNow as localNowIn, todayIn } from '@/lib/dates'
 import { RouterOSError } from '@/lib/mikrotik/client'
 import { connectionFor } from '@/lib/mikrotik/connection'
 import { reconnectIp, reconnectPppoe, suspendIp, suspendPppoe } from '@/lib/mikrotik/actions'
-import { shouldSuspend } from './cycle'
+import { cutAfterBrokenPromise, shouldSuspend } from './cycle'
 
 /**
  * Cortes y reconexiones.
@@ -133,9 +133,12 @@ export async function runSuspensions(tenantId: string, now = new Date()) {
         // Promesa de pago vigente: no se corta hasta la fecha prometida.
         paymentPromises: { none: { status: 'ACTIVE', promisedDate: { gte: todayIn(tenant.timezone, now) } } },
       },
-      select: { id: true },
+      select: { id: true, paymentPromises: { where: { status: { in: ['BROKEN', 'ACTIVE'] } }, orderBy: { promisedDate: 'desc' }, take: 1, select: { promisedDate: true } } },
     })
     for (const c of candidates) {
+      // Promesa incumplida (o vencida aún sin cerrar): se corta a la hora de corte de la zona del día siguiente, no a medianoche.
+      const last = c.paymentPromises[0]
+      if (last && local < cutAfterBrokenPromise(last.promisedDate, zone.suspendHour)) continue
       const invoices = await debtInvoices(c.id)
       if (!shouldSuspend(invoices, zone.suspendHour, zone.suspendAfterInvoices, local)) continue
       await suspendCustomer(c.id, 'AUTO', `Falta de pago (${zone.name})`)

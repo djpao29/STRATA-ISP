@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cycleInfo, dateOn, lastCycleStart, nextCycleStart, nextSuspendDate, shouldSuspend } from './cycle'
+import { cutAfterBrokenPromise, cycleInfo, dateOn, lastCycleStart, nextCycleStart, nextSuspendDate, shouldSuspend, zoneSuspendDate } from './cycle'
 
 const d = (s: string) => new Date(`${s}T00:00:00.000Z`)
 const at = (s: string) => new Date(`${s}Z`) // hora local de la empresa expresada en UTC
@@ -81,5 +81,18 @@ describe('shouldSuspend', () => {
   })
   it('respeta la hora de corte', () => {
     expect(shouldSuspend([{ status: 'OVERDUE', suspendDate: d('2026-11-20') }], 4, 1, at('2026-11-20T03:00:00'))).toBe(false)
+  })
+})
+
+describe('promesa incumplida y corte según la zona', () => {
+  it('se corta el día siguiente a la fecha prometida, a la hora de corte de la zona', () => {
+    const promised = dateOn(2026, 11, 10)
+    expect(cutAfterBrokenPromise(promised, 13).toISOString()).toBe('2026-12-11T13:00:00.000Z')
+    expect(cutAfterBrokenPromise(promised, 0).toISOString()).toBe('2026-12-11T00:00:00.000Z')
+  })
+  it('fecha de corte por zona desde la fecha límite', () => {
+    expect(zoneSuspendDate({ suspendDay: 5 }, dateOn(2026, 11, 5)).toISOString().slice(0, 10)).toBe('2026-12-05')
+    expect(zoneSuspendDate({ suspendDay: 20 }, dateOn(2026, 11, 5)).toISOString().slice(0, 10)).toBe('2026-12-20')
+    expect(zoneSuspendDate({ suspendDay: 5 }, dateOn(2026, 11, 6)).toISOString().slice(0, 10)).toBe('2027-01-05')
   })
 })
